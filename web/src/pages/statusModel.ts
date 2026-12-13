@@ -1,4 +1,5 @@
 /** /api/status types and small pure helpers for the status page. */
+import type { Poll } from '../ui/usePoll'
 
 export interface FeedStatus {
   source: string
@@ -42,4 +43,29 @@ export function fmtLag(sec: number | null): string {
   if (sec == null || !Number.isFinite(sec)) return '\u2014'
   if (sec < 120) return `${sec.toFixed(1)} s`
   return `${Math.round(sec / 60)} min`
+}
+
+/** /api/healthz answers 503 with a JSON body when degraded: that is data, not an error. */
+export const HEALTH_ACCEPT_STATUS = [503] as const
+
+export interface Tile {
+  value: string
+  sub: string
+  tone?: 'ok' | 'bad'
+}
+
+const CHECKS = 'redis · postgres · stream tail'
+
+/**
+ * The API tile. Only the latest poll counts: if it failed, earlier health
+ * is stale and the tile says so instead of staying green.
+ */
+export function apiHealthTile(p: Poll<Health>): Tile {
+  if (p.error) return { value: 'Unreachable', tone: 'bad', sub: `health check failed: ${p.error}` }
+  if (!p.data) return { value: '—', sub: CHECKS }
+  if (p.data.ok) return { value: 'Healthy', tone: 'ok', sub: CHECKS }
+  const failed = p.data.failed?.length
+    ? p.data.failed
+    : Object.entries(p.data.checks ?? {}).filter(([, ok]) => !ok).map(([k]) => k)
+  return { value: 'Degraded', tone: 'bad', sub: failed.length ? `failing: ${failed.join(', ')}` : 'failing: unknown' }
 }

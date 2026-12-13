@@ -3,7 +3,7 @@ import { Attribution } from '../ui/Attribution'
 import { Header } from '../ui/Header'
 import { DASH, fmtAgo, fmtBytes, fmtCount, fmtDuration } from '../ui/format'
 import { usePoll } from '../ui/usePoll'
-import { FEED_NAMES, STATUS_POLL_MS, feedHealth, fmtLag, type Health, type Status } from './statusModel'
+import { FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, feedHealth, fmtLag, type Health, type Status } from './statusModel'
 
 function useNow(everyMs: number) {
   const [now, setNow] = useState(() => Date.now())
@@ -16,7 +16,8 @@ function useNow(everyMs: number) {
 
 export function StatusPage() {
   const { data, error, at } = usePoll<Status>('/api/status', STATUS_POLL_MS)
-  const health = usePoll<Health>('/api/healthz', STATUS_POLL_MS)
+  const health = usePoll<Health>('/api/healthz', STATUS_POLL_MS, { acceptStatus: HEALTH_ACCEPT_STATUS })
+  const apiTile = apiHealthTile(health)
   const now = useNow(1000)
   const cov = data?.flight_coverage
   const covPct = cov?.tiles && cov.fetched_last_10min != null ? Math.min(1, cov.fetched_last_10min / cov.tiles) : null
@@ -35,9 +36,7 @@ export function StatusPage() {
         </div>
 
         <section className="tiles">
-          <Tile k="API" v={health.data ? (health.data.ok ? 'Healthy' : 'Degraded') : health.error ? 'Down' : DASH}
-            tone={health.data?.ok ? 'ok' : health.data || health.error ? 'bad' : undefined}
-            sub={health.data?.failed?.length ? `failing: ${health.data.failed.join(', ')}` : 'redis · postgres · stream tail'} />
+          <Tile k="API" v={apiTile.value} tone={apiTile.tone} sub={apiTile.sub} />
           <Tile k="Uptime" v={fmtDuration(data?.uptime_s)} sub="API process" />
           <Tile k="Events ingested" v={fmtCount(data?.events_total)} sub="all time" />
           <Tile k="Database" v={fmtBytes(data?.db_size_bytes)} sub="TimescaleDB + PostGIS" />
