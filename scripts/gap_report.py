@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
+from api.status import SOURCES  # the feeds we expect, defined once
+
 THRESHOLD = timedelta(minutes=10)
 DEFAULT_WINDOW = timedelta(days=7)
 
@@ -72,7 +74,13 @@ def find_gaps(
     for a, b in pairwise(anchors):
         if b - a <= threshold:
             continue
-        in_gap = [f for f in failures if a < f.at < b]
+        # Window edges are inclusive; a failure sharing a timestamp with a success is not blamed on the gap.
+        in_gap = [
+            f
+            for f in failures
+            if (a < f.at or (a == since and f.at == a))
+            and (f.at < b or (b == until and f.at == b))
+        ]
         upstream = sum(1 for f in in_gap if f.cause == "upstream")
         internal = len(in_gap) - upstream
         gaps.append(Gap(source, a, b, _label(upstream, internal), upstream, internal))
@@ -122,13 +130,15 @@ async def report(
     conn = await asyncpg.connect(database_url)
     try:
         if not sources:
-            # Every source ever recorded, so a feed that went fully silent still shows up.
-            sources = [
+            # Expected feeds always count (zero rows = one internal gap, not a clean bill of
+            # health), plus any other source recorded.
+            seen = [
                 r["source"]
                 for r in await conn.fetch(
                     "SELECT DISTINCT source FROM fetches ORDER BY 1"
                 )
             ]
+            sources = [*SOURCES, *(x for x in seen if x not in SOURCES)]
         gaps: list[Gap] = []
         for source in sources:
             rows = await conn.fetch(
@@ -168,6 +178,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = p.parse_args(argv)
     until = args.until or datetime.now(UTC)
     since = args.since or until - DEFAULT_WINDOW
+    since, until = since.astimezone(UTC), until.astimezone(UTC)
     if since >= until:
         p.error("--since must be before --until")
     url = os.environ.get(

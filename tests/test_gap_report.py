@@ -62,3 +62,13 @@ def test_failures_outside_window_ignored():
     assert (
         g.label == "internal" and g.internal_failures == 0
     )  # silent, not blamed on an out-of-window failure
+
+
+def test_failure_at_window_edges_is_counted():
+    [g] = gaps([f(0, False, "internal"), f(15, False, "upstream")], 15)
+    assert (g.upstream_failures, g.internal_failures) == (1, 1) and g.label == "mixed"
+
+
+def test_failure_sharing_success_instant_is_not_double_counted():
+    gs = gaps([f(0), f(12, False, "internal"), f(12), f(25)], 25)
+    assert [g.internal_failures for g in gs] == [0, 0]

@@ -218,9 +218,12 @@ async def _seed_fetches(url: str, records: list[FetchRecord]) -> None:
         await c.close()
 
 
-def _run_main(monkeypatch, url: str, since: datetime, until: datetime):
+def _run_main(monkeypatch, url: str, since: datetime, until: datetime, *sources: str):
     monkeypatch.setenv("DATABASE_URL", url)
-    return gap_report.main(["--since", since.isoformat(), "--until", until.isoformat()])
+    extra = [a for s in sources for a in ("--source", s)]
+    return gap_report.main(
+        ["--since", since.isoformat(), "--until", until.isoformat(), *extra]
+    )
 
 
 async def test_gap_report_upstream_gap_exits_zero(db_url, monkeypatch, capsys):
@@ -232,7 +235,7 @@ async def test_gap_report_upstream_gap_exits_zero(db_url, monkeypatch, capsys):
         _rec("usgs", 11, True),
     ])  # fmt: skip
     code = await asyncio.to_thread(
-        _run_main, monkeypatch, db_url, T0, T0 + timedelta(minutes=11)
+        _run_main, monkeypatch, db_url, T0, T0 + timedelta(minutes=11), "usgs"
     )
     out = capsys.readouterr().out
     assert code == 0
@@ -245,8 +248,34 @@ async def test_gap_report_silent_gap_is_internal_and_exits_one(
 ):
     await _seed_fetches(db_url, [_rec("usgs", 0, True), _rec("usgs", 12, True)])
     code = await asyncio.to_thread(
-        _run_main, monkeypatch, db_url, T0, T0 + timedelta(minutes=12)
+        _run_main, monkeypatch, db_url, T0, T0 + timedelta(minutes=12), "usgs"
     )
     out = capsys.readouterr().out
     assert code == 1
     assert out.strip().splitlines()[-1].split()[:2] == ["usgs", "internal"]
+
+
+async def test_gap_report_empty_table_is_internal_for_expected_sources(
+    db_url, monkeypatch, capsys
+):
+    code = await asyncio.to_thread(
+        _run_main, monkeypatch, db_url, T0, T0 + timedelta(hours=1)
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "usgs" in out and "adsbfi" in out
+
+
+def test_gap_report_prints_utc(monkeypatch, capsys):
+    monkeypatch.setattr(gap_report, "report", lambda *a, **k: _empty())
+    gap_report.main(
+        ["--since", "2026-12-20T02:00:00+02:00", "--until", "2026-12-20T03:00:00+02:00"]
+    )
+    assert (
+        "2026-12-20T00:00:00+00:00 .. 2026-12-20T01:00:00+00:00"
+        in capsys.readouterr().out
+    )
+
+
+async def _empty():
+    return []
