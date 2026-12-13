@@ -40,7 +40,7 @@ def test_services_use_the_shared_client():
 
 @pytest.mark.integration
 async def test_blocking_xread_works_through_the_client():
-    r = connect(os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
+    r = connect(os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15"))
     try:
         await r.delete("test:block")
         assert await r.xread({"test:block": "$"}, block=1000) == []
