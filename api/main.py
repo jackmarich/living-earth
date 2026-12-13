@@ -1,0 +1,97 @@
+"""FastAPI app: live state fed from Redis Streams, pushed to browsers over /ws."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+from collections.abc import AsyncIterator
+from typing import Any
+
+import redis.asyncio as aioredis
+from fastapi import FastAPI
+
+from api.live_state import LiveState
+from api.seed import seed_live_state
+from api.tail import TailHealth, note_stream_ids
+from api.tail import tail as run_tail
+from api.ws import PING_INTERVAL_S, Hub
+from api.ws import router as ws_router
+
+log = logging.getLogger("api")
+
+DEFAULT_DATABASE_URL = "postgresql://living:living@localhost:5432/living"
+DEFAULT_REDIS_URL = "redis://localhost:6379/0"
+DELTA_INTERVAL_S = 2.0
+
+
+def create_app(
+    *,
+    tail: bool = True,
+    seed: bool = True,
+    delta_interval: float = DELTA_INTERVAL_S,
+    ping_interval: float = PING_INTERVAL_S,
+    redis_url: str | None = None,
+    database_url: str | None = None,
+) -> FastAPI:
+    redis_url = redis_url or os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
+    database_url = database_url or os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
+
+    live = LiveState()
+    hub = Hub(live, ping_interval=ping_interval)
+    health = TailHealth()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        tasks: list[asyncio.Task[None]] = []
+        redis = None
+        ids = None
+        if tail:
+            redis = aioredis.from_url(redis_url)
+            try:  # tail starts from here; the seed below may overlap, apply() dedupes
+                ids = await note_stream_ids(redis)
+            except Exception:
+                log.exception("could not read stream ids yet, tail will retry")
+        if seed:
+            await seed_live_state(database_url, live)
+        tasks.append(asyncio.create_task(hub.run(delta_interval)))
+        if redis is not None:
+            app.state.tail_task = asyncio.create_task(
+                run_tail(redis, live, health, ids)
+            )
+            tasks.append(app.state.tail_task)
+        try:
+            yield
+        finally:
+            hub.close_all()
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if redis is not None:
+                await redis.aclose()
+
+    app = FastAPI(title="Living Earth API", lifespan=lifespan)
+    app.state.live = live
+    app.state.hub = hub
+    app.state.health = health
+    app.state.tail_task = None
+    app.include_router(ws_router)
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, Any]:
+        task = app.state.tail_task
+        return {
+            "tail_ok": health.ok and task is not None and not task.done(),
+            "tail_restarts": health.restarts,
+            "tail_last_error": health.last_error,
+            "events_applied": health.applied,
+            "events_skipped": health.skipped,
+            "clients": len(hub.clients),
+            "counts": live.counts(),
+        }
+
+    return app
+
+
+app = create_app()
