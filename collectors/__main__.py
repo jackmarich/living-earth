@@ -17,6 +17,7 @@ from collectors.adsbfi import REQUEST_SPACING_S, make_fetch
 from collectors.runtime import run_polling
 from collectors.usgs import USGS_INTERVAL_S, fetch_usgs
 from shared.events import Event, Source
+from shared.heartbeat import heartbeat_loop
 
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 
@@ -51,6 +52,9 @@ async def run(names: list[str]) -> None:
             for name in names:
                 source, fetch, interval = REGISTRY[name](client, redis)
                 tasks.append(run_polling(source=source, fetch=fetch, interval=interval, redis=redis, stop=stop))
+            # Heartbeat tracks our own process only; upstream failures are
+            # handled inside run_polling and must not make the container unhealthy.
+            tasks.append(heartbeat_loop(stop))
             await asyncio.gather(*tasks)
     finally:
         await redis.aclose()

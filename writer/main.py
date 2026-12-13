@@ -16,6 +16,7 @@ import redis.asyncio as aioredis
 from redis.exceptions import ResponseError
 
 from shared.events import Event
+from shared.heartbeat import beat
 from shared.streams import FETCH_STREAM, FetchRecord, stream_key
 from writer.migrate import migrate
 from writer.store import store_events, store_fetches
@@ -176,6 +177,7 @@ class Writer:
                     await self.recover()
                     needs_recovery = False
                 await self.run_once()
+                beat()  # progress proof for the container healthcheck
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -207,6 +209,7 @@ async def main() -> None:
         if applied:
             log.info("applied migrations: %s", applied)
         log.info("writer started")
+        beat()
         await Writer(redis, pool).run(stop)
     finally:
         await redis.aclose()
