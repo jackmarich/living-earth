@@ -1,0 +1,53 @@
+# Living Earth v1 — decisions and known small issues
+
+Recorded during the v1 build (2026-12-12/13). Rulings are calls made on the author's behalf; each says what it costs if wrong. Deferred minors were judged not worth fixing before merge by per-task and whole-branch review (the final review triaged them; items it promoted were fixed).
+
+## Rulings (in order)
+
+- Ruling: T1 skips `git init`; extend existing .gitignore — controller already created repo — none.
+- Ruling: T8 may modify api/main.py to mount its router — needed by plan intent — none.
+- Ruling: Docker runtime is OrbStack; treat "Docker Desktop" as "a running docker daemon" — same CLI — none.
+- Ruling: requires-python ">=3.12"; local venv uses python3 (3.13); container images use python:3.12-slim — matches stack floor — low.
+- Ruling: T9 Steps 5–6 (shader parity, perf) are done by controller in the built-in browser after T9; implementer provides dev page `?synthetic=10000` — subagents lack browser — rework if mismatch.
+- Ruling: T12 executes Step 1 (local prod compose) and writes workflows/backup locally; Steps 2–5 (push, deploy, cron on server, uptime checker) wait for author — external side effects — none.
+- Ruling: T13 executes Steps 1–4 and drafts README; Step 5 soak and final README numbers happen after deploy — can't soak in-session — none.
+- Ruling: v1 flights use the spec's fallback (community feed), chosen from Task 2's research; Task 5 is rewritten for that feed before dispatch. Author informed and may still request an OpenSky license — the spec already pre-decided this fallback — cost if wrong: Task 5 rework.
+- Ruling: v1 flights = adsb.fi public endpoint, tiled globe at 1 req/s with busiest-first scheduler; stale removal 5→15 min; status shows tile coverage instead of credits; receiver (v4) later unlocks adsb.fi feeder whole-world snapshot — best free coverage with acceptable terms (personal non-commercial, cite+link); airplanes.live terms forbid public display; adsb.lol too few requests — cost if wrong: Task 5 rework.
+- Out-of-scope: reviewer saw stale plan "5 minutes" — plan already says 15 (checked). Plan Task 5 test range 500–1200 is loose but harmless (actual ≥~840 passes) — Ruling: leave plan test as is — cost: none.
+- Ruling: also fix two minors now because they're cheap and risky: main() must de-duplicate collector names (duplicate would double the request rate); skip a single malformed aircraft instead of failing the whole tile.
+- Task 6: dispatched (base 5a141ed, sonnet). Ruling: poison stream entries logged+acked (not blocking) — reliability anti-goal — cost: a malformed event is dropped.
+- Task 6: implementer DONE_WITH_CONCERNS 82bd624 (local Postgres on 5432 → compose uses ${DB_PORT:-5432}, dev runs on 5433; TDD not literally red-first; no migration advisory lock; pytest addopts deselect integration). Ruling: DB_PORT override accepted — machine-local conflict — none.
+- Ruling: also fix minor NOGROUP recovery now (ensure_groups in recovery path) — reliability, cheap — none.
+- Task 7: dispatched (base 1474c90, sonnet). Ruling: seed LiveState from Postgres on startup (aircraft last 15 min, quakes 24 h), tail-then-seed — avoids sparse globe after API restart — cost: small. Rulings: tail task restarts with backoff + health flag; per-client send timeout; finite rounded floats.
+- Task 9: controller browser check — ?synthetic=10000: 120 fps steady, 10 s min 112–120 (Apple-silicon integrated GPU, built-in browser pane); parity: 4/4 planes GPU dot centred in CPU ring (Pacific, Philippines, Sahara, W Africa). Ruling: 'few-years-old laptop' 30-fps floor can't be emulated here (no GPU throttle) — verify on real older hardware after deploy — cost if wrong: perf fix later. Dev server config at geo-projects/.claude/launch.json (living-earth-web).
+- Ruling: parity checked on 7 planes (3 implementer + 4 controller) instead of 20 — all exact overlap, shader built from same TS constants — cost if wrong: visible drift, caught in Task 11 browser check.
+- Ruling: maxZoom 9.5 accepted (globe↔mercator mismatch at z10+); airport-level zoom not in v1 scope.
+- Ruling: silence timeout 45 s with forced reconnect, not the brief's 40 s — the controller's own dispatch said 45; both are well above the 15 s idle ping, so either works — cost: none.
+- Task 13: implementer DONE_WITH_CONCERNS 3ef703c (129 unit / 23 integ / 82 web). Ruling: LICENSE file left to author (needs copyright holder name — privacy/author choice); README says MIT pending — cost: author adds file before publishing. Review dispatched.
+- Task 13: review → 1 Important (gap_report silent on expected sources with zero rows → false exit 0). Fix round 1 dispatched to (+ Ruling: two same-lines minors bundled — boundary failures inclusive, UTC print — cheap, same function — cost: none).
+- Ruling: Important #3 → add 4 GB swapfile to runbook + cap node heap in web build, not GHCR image pipeline — keeps deploy single-host and simple; GHCR is a later upgrade — cost if wrong: slower deploys, possible OOM if swap step skipped.
+- Ruling: single fix wave also takes reviewer's "fix soon / before soak" items (USGS per-feature parse + error classes, scripts/ in image + gap_report runbook line, log rotation, Redis socket_timeout, /api/status Redis-down degrade, LiveClient backoff reset+jitter, IconLayer updateTriggers, origin country, events today, SSH action SHA pin + host fingerprint, CSP, README corrections, Python constraints file) — they gate the soak/first deploy — cost: larger fix diff to re-review.
+- Ruling: uncommitted ruff-format edits in 6 test files (formatting only) get committed by the fix wave as a separate "format" commit.
+- FINAL FIX WAVE: DONE c503444..ad14618 (16 commits; 174 unit/26 integ/108 web). Rate budget 0.803 of 0.85 req/s; 1–9 tiles 450 s; empty tiles 3600 s. Ruling: accept up-to-1 h latency for a plane entering a previously-empty tile — budget can't cover more under adsb.fi's 1 req/s; v4 feeder snapshot removes the limit — cost if wrong: sparse oceans look emptier. Scoped re-review dispatched.
+
+## Deferred minor issues
+
+- Task 3: minor (deferred): stop-during-sleep untested; interval()/record construction outside try; `detail` str(exc) shown on public status page — sanitize/truncate; failed records n_events=0 after successful fetch; private `_text` import; last_error not cleared (status must compare timestamps); dev compose no volumes.
+- Task 4: minor (deferred): fetch_usgs except misses AttributeError/OverflowError/OSError → counted "internal" not "upstream" (matters for gap blame — final review should weigh); parse all-or-nothing (one bad feature fails batch); __main__ tuple type unwieldy/long lines; run()/signals untested; null-mag test not pinned to feature.
+- Task 2: minor (deferred): adsb.lol attribution has no exact string (backup only).
+- Task 5: minor (deferred): record_failure counted as visit in coverage(); lat/lon not range-checked; test reads private _newest; ground alt_geom → field elevation; RATE BUDGET question for final review: if >~100 busy tiles, intervals stretch and 600 s tiles may exceed 15-min expiry.
+- Task 5: minor (deferred): restore doesn't clamp future fetched_at (corrupt entry starves one tile); log text "could not write tile state" also covers health write; grid worst gap 452.5 km has ~1 km margin under 0.98R.
+- Task 6: minor (deferred): duplicates possible between commit and XACK (at-least-once; maybe dedupe fetches later); temp table per batch; no migrate advisory lock; per-entry ERROR tracebacks could flood logs; pytest addopts means CI must pass -m integration.
+- Task 6: minor (deferred): ValueError/TypeError in _DATA_ERRORS broad (a code bug could drop batches, logged); group recreated at id 0 re-ingests retained history after XGROUP DESTROY; SQLSTATE class 23 not classified as data error.
+- Task 7: minor (deferred, DEMO-RELEVANT — final review should weigh): 5 s send timeout applies to full snapshot → slow client reconnect loop (use ~20 s for snapshots); snapshots rebuilt per connect/resync with no cache/rate limit; Redis down at startup → seed/tail gap; no timeouts on seed queries / Redis socket; far-future updated freezes quake; 10k test id collisions; ping idle-based (Task 10 liveness = any message).
+- Task 8: minor (deferred, final review should weigh 2–3): track/status tests wouldn't catch dropped WHERE clauses; healthz timeouts untested; /api/status uncached (3 queries/hit, public); /api/status 500s if Redis down (should degrade to nulls); icao24 not length/charset bounded (allow ~ TIS-B ids); hardcoded row indices in stats.py; healthz swallows exceptions silently; fakeredis not closed in test. (fetches(at) index: Timescale hypertable creates time index by default.)
+- Task 9: minor (deferred): dev flags live in prod (harmless, lazy 8 kB chunk); IconLayer untested with MotionExtension.
+- Task 10: minor (deferred): backoff resets on first message (repeated-1013 → 1 s loop); one notify per backlog message (rAF coalescing if profiling shows it).
+- Task 11: minor (deferred, FINAL REVIEW SHOULD WEIGH — demo-relevant): aircraft IconLayer rebuilds all attributes on every delta/selection/track poll (memoize on acVersion only); arrow +90 orient found empirically — document + N/E/S/W dev check; USGS href not scheme-checked; usePoll out-of-order responses; RightNowPanel hides staleness; quake ageNow seeded before offset exists; ORIGIN COUNTRY from ICAO 24-bit allocation blocks (spec lists it; nice geography touch); status lacks "events today" (Task 8 gap).
+- Task 12: minor (deferred, FINAL REVIEW SHOULD WEIGH — security): deploy SSH host key not pinned (add DEPLOY_FINGERPRINT secret + runbook step; pin action by SHA); no CSP (needs blob: workers, openfreemap connect-src, wss self); test.yml runs twice on main; HSTS sent on localhost; Redis OOM behaviour undocumented; HTTP_PORT naming confusing.
+- Task 12: minor (deferred): heartbeat touch() unguarded (disk full kills collectors); no wiring test that writer beats on empty reads.
+- Task 13: minor (deferred): smoke test fixed 1.5 s collector sleep (flake risk); snapshot loop KeyError on absent layer; tasks not cancelled in finally; odd id/entity_id hedge; screenshot not inspected for location (controller: it's Europe-wide view, no author location).
+- Task 13: minor (deferred): --source help text stale ("all in the table").
+- Final: minor (deferred): cached snapshot carries stale server_time (client offset seeds low until EMA converges) — set server_time at send.
+- Final: minor (deferred): deploy.yml `script_stop: true` may be ignored by ssh-action v1.2.0 — add `set -e` to the script before first deploy.
+- Final: minor (deferred): CSP connect-src `wss:` allows any host; tighten to the domain at deploy.
