@@ -8,10 +8,12 @@ import os
 import signal
 import sys
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 import redis.asyncio as aioredis
 
+from collectors.adsbfi import REQUEST_SPACING_S, make_fetch
 from collectors.runtime import run_polling
 from collectors.usgs import USGS_INTERVAL_S, fetch_usgs
 from shared.events import Event, Source
@@ -19,13 +21,21 @@ from shared.events import Event, Source
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 
 
-def _usgs(client: httpx.AsyncClient) -> tuple[Source, Callable[[], Awaitable[list[Event]]], Callable[[], float]]:
+Collector = tuple[Source, Callable[[], Awaitable[list[Event]]], Callable[[], float]]
+
+
+def _usgs(client: httpx.AsyncClient, redis: Any) -> Collector:
     return "usgs", lambda: fetch_usgs(client), lambda: float(USGS_INTERVAL_S)
 
 
-# name -> factory(client) returning (source, fetch, interval). Extend here to add collectors.
-REGISTRY: dict[str, Callable[[httpx.AsyncClient], tuple[Source, Callable[[], Awaitable[list[Event]]], Callable[[], float]]]] = {
+def _adsbfi(client: httpx.AsyncClient, redis: Any) -> Collector:
+    return "adsbfi", make_fetch(client, redis), lambda: REQUEST_SPACING_S
+
+
+# name -> factory(client, redis) returning (source, fetch, interval). Extend here to add collectors.
+REGISTRY: dict[str, Callable[[httpx.AsyncClient, Any], Collector]] = {
     "usgs": _usgs,
+    "adsbfi": _adsbfi,
 }
 
 
@@ -39,7 +49,7 @@ async def run(names: list[str]) -> None:
         async with httpx.AsyncClient() as client:
             tasks = []
             for name in names:
-                source, fetch, interval = REGISTRY[name](client)
+                source, fetch, interval = REGISTRY[name](client, redis)
                 tasks.append(run_polling(source=source, fetch=fetch, interval=interval, redis=redis, stop=stop))
             await asyncio.gather(*tasks)
     finally:
