@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from shared.events import Event
+from shared.storms import storm_data, storm_updated_at
 from shared.streams import FetchRecord
 
 _POSITION_COLUMNS = [
@@ -15,6 +17,18 @@ _POSITION_COLUMNS = [
 ]  # fmt: skip
 
 _POSITION_KINDS = ("aircraft", "vessel")
+# A storm's position row carries only what a replayed marker needs, not the tracks.
+_STORM_POSITION_ATTRS = ("name", "alert", "wind_kmh")
+
+# Latest record per storm; an older revision arriving late is ignored.
+_UPSERT_STORM = """
+INSERT INTO storms (id, name, updated_at, data) VALUES ($1, $2, $3, $4::jsonb)
+ON CONFLICT (id) DO UPDATE SET
+    name       = EXCLUDED.name,
+    updated_at = EXCLUDED.updated_at,
+    data       = EXCLUDED.data
+WHERE EXCLUDED.updated_at >= storms.updated_at
+"""
 
 _UPSERT_QUAKE = """
 INSERT INTO earthquakes
@@ -73,10 +87,27 @@ def _quake_row(e: Event) -> tuple[Any, ...]:
     )  # fmt: skip
 
 
+def _storm_position(e: Event) -> Event:
+    attrs = {k: e.attrs[k] for k in _STORM_POSITION_ATTRS if k in e.attrs}
+    return replace(e, attrs=attrs)
+
+
+def _storm_row(e: Event) -> tuple[Any, ...]:
+    name = e.attrs.get("name")
+    return (
+        e.entity_id, name if isinstance(name, str) else None, storm_updated_at(e),
+        json.dumps(storm_data(e), allow_nan=False),
+    )  # fmt: skip
+
+
 async def store_events(conn: Any, events: list[Event]) -> None:
-    """Aircraft and vessels go to `positions` (bulk COPY); earthquakes are upserted;
-    fire detections go to `fire_detections` (bulk COPY, duplicates skipped)."""
-    aircraft = [e for e in events if e.kind in _POSITION_KINDS]
+    """Aircraft, vessels and storm centres go to `positions` (bulk COPY);
+    earthquakes and storms are upserted; fire detections go to `fire_detections`
+    (bulk COPY, duplicates skipped). An ended storm adds no position."""
+    storms = [e for e in events if e.kind == "storm"]
+    aircraft = [e for e in events if e.kind in _POSITION_KINDS] + [
+        _storm_position(e) for e in storms if e.attrs.get("ended") is not True
+    ]
     quakes = [e for e in events if e.kind == "earthquake"]
     fires = [e for e in events if e.kind == "fire"]
 
@@ -110,6 +141,9 @@ async def store_events(conn: Any, events: list[Event]) -> None:
             # A batch may hold several revisions of one id; apply them oldest first.
             quakes.sort(key=_updated_at)
             await conn.executemany(_UPSERT_QUAKE, [_quake_row(e) for e in quakes])
+        if storms:
+            storms.sort(key=storm_updated_at)
+            await conn.executemany(_UPSERT_STORM, [_storm_row(e) for e in storms])
         if fires:
             await conn.execute(
                 "CREATE TEMP TABLE _fire_stage (observed_at timestamptz, "

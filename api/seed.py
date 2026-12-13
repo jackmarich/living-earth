@@ -13,10 +13,12 @@ from api.live_state import (
     AIRCRAFT_TTL_S,
     EARTHQUAKE_TTL_S,
     FIRE_TTL_S,
+    STORM_TTL_S,
     VESSEL_TTL_S,
     LiveState,
 )
 from shared.events import Event
+from shared.storms import storm_event
 
 log = logging.getLogger("api.seed")
 
@@ -58,6 +60,12 @@ FROM fire_detections
 WHERE observed_at > $1
 """
 
+# Storms GDACS updated within the TTL and not ended.
+_STORM_SQL = """
+SELECT data, updated_at FROM storms
+WHERE updated_at > $1 AND coalesce((data->>'ended')::boolean, false) = false
+"""
+
 
 def _attrs(raw: Any) -> dict[str, Any]:
     if isinstance(raw, str):
@@ -95,6 +103,10 @@ def _quake_event(r: Any) -> Event:
     )  # fmt: skip
 
 
+def _storm_event(r: Any) -> Event:
+    return storm_event(_attrs(r["data"]), r["updated_at"])
+
+
 def _fire_event(r: Any) -> Event:
     return Event(
         source="firms", kind="fire", entity_id=r["key"], observed_at=r["observed_at"],
@@ -106,12 +118,13 @@ async def seed_live_state(
     database_url: str, live: LiveState, now: datetime | None = None
 ) -> dict[str, int]:
     """Load the latest row per aircraft (last 15 min), vessels (30 min) and quakes
-    (24 h), and every fire detection of the last 24 h.
+    (24 h), every fire detection of the last 24 h, and storms updated in the last
+    6 h that have not ended.
 
     Never raises: if Postgres is unreachable or a query fails, log and leave state as is.
     """
     now = now or datetime.now(UTC)
-    loaded = {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
+    loaded = {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0, "storm": 0}
     try:
         conn = await asyncpg.connect(database_url, timeout=CONNECT_TIMEOUT_S)
     except Exception:
@@ -137,6 +150,11 @@ async def seed_live_state(
         except Exception:
             log.exception("fire seed skipped, query failed")
             fires = []
+        try:
+            storms = await conn.fetch(_STORM_SQL, now - timedelta(seconds=STORM_TTL_S))
+        except Exception:
+            log.exception("storm seed skipped, query failed")
+            storms = []
     finally:
         await conn.close()
     for kind, rows, build in (
@@ -144,6 +162,7 @@ async def seed_live_state(
         ("earthquake", quakes, _quake_event),
         ("vessel", vessels, _vessel_event),
         ("fire", fires, _fire_event),
+        ("storm", storms, _storm_event),
     ):
         for r in rows:
             try:

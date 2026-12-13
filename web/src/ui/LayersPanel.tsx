@@ -1,6 +1,7 @@
 import type { Kind } from '../live/protocol'
-import { ALTITUDE_LEGEND, DEPTH_LEGEND, FIRE_LEGEND, VESSEL_LEGEND } from '../layers/colors'
+import { ALTITUDE_LEGEND, DEPTH_LEGEND, FIRE_LEGEND, STORM_LEGEND, VESSEL_LEGEND } from '../layers/colors'
 import { fmtCount } from './format'
+import { STORM_EMPTY_TEXT, stormCountText } from './stormInfo'
 
 const gradient = (stops: readonly (readonly [number, string])[]) => {
   const lo = stops[0][0]
@@ -10,8 +11,6 @@ const gradient = (stops: readonly (readonly [number, string])[]) => {
 
 /** FRP stops placed on a log axis (1, 10, 100, 1000 MW are evenly spaced). */
 const FIRE_LOG_LEGEND = FIRE_LEGEND.map(([v, c]) => [Math.log10(v), c] as const)
-
-const SOON = ['Storms'] as const
 
 export function LayersPanel({
   kinds,
@@ -98,15 +97,28 @@ export function LayersPanel({
             </div>
           )}
         </li>
-        {SOON.map((name) => (
-          <li key={name}>
-            <button type="button" className="toggle" disabled aria-pressed={false}>
-              <span className="sw" aria-hidden="true" />
-              <span className="name">{name}</span>
-              <span className="soon">soon</span>
-            </button>
-          </li>
-        ))}
+        <li>
+          <button type="button" className="toggle" aria-pressed={on('storm')} onClick={() => onToggle('storm')}>
+            <span className="sw" aria-hidden="true" />
+            <span className="name">Storms</span>
+            <span className="num mono" title="Active tropical cyclones (GDACS)">
+              {stormCountText(on('storm'), counts.storm)}
+            </span>
+          </button>
+          {on('storm') &&
+            (counts.storm === 0 ? (
+              <p className="legend empty dim small">{STORM_EMPTY_TEXT}</p>
+            ) : (
+              <ul className="legend cats" aria-label="GDACS alert levels">
+                {STORM_LEGEND.map((e) => (
+                  <li key={e.alert}>
+                    <i style={{ background: e.css }} aria-hidden="true" />
+                    {e.label}
+                  </li>
+                ))}
+              </ul>
+            ))}
+        </li>
       </ul>
     </section>
   )

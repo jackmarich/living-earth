@@ -31,6 +31,7 @@ STREAMS = [
     stream_key("earthquake"),
     stream_key("vessel"),
     stream_key("fire"),
+    stream_key("storm"),
     FETCH_STREAM,
 ]
 
@@ -74,6 +75,18 @@ def _parse_event(fields: dict[Any, Any]) -> Event:
         for name in ("place", "url", "magType"):
             if attrs.get(name) is not None and not isinstance(attrs[name], str):
                 raise TypeError(f"{name} is not a string")
+    elif e.kind == "storm":
+        updated = attrs.get("updated")
+        if updated is not None and (
+            not isinstance(updated, str)
+            or datetime.fromisoformat(updated).tzinfo is None
+        ):
+            raise ValueError("updated is not a timezone-aware time")
+        for name in ("past", "forecast"):
+            if not isinstance(attrs.get(name, []), list):
+                raise TypeError(f"{name} is not a list")
+        if attrs.get("wind_kmh") is not None and not _is_num(attrs["wind_kmh"]):
+            raise TypeError("wind_kmh is not a number")
     elif e.kind == "fire":
         for name in ("frp", "bright_ti4"):
             if attrs.get(name) is not None and not _is_num(attrs[name]):

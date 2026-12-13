@@ -11,6 +11,7 @@ import { selectedTrail } from '../layers/trail'
 import { QUAKE_LAYER_ID, quakeLayers } from '../layers/quakeLayer'
 import { FIRE_LAYER_ID, fireLayers } from '../layers/fireLayer'
 import { VESSEL_LAYER_ID, VesselMotion, vesselMainLayer, vesselOverlays } from '../layers/vesselLayer'
+import { STORM_LAYER_ID, stormLayers, type StormData } from '../layers/stormLayer'
 import { Header } from '../ui/Header'
 import { LayersPanel } from '../ui/LayersPanel'
 import { RightNowPanel } from '../ui/RightNowPanel'
@@ -18,9 +19,16 @@ import { DetailsPanel, type AircraftDetails, type EntityDetails, type Selection,
 import { Attribution } from '../ui/Attribution'
 import { usePoll } from '../ui/usePoll'
 
-const ALL_KINDS: Kind[] = ['aircraft', 'earthquake', 'vessel', 'fire']
-/** Details poll per kind: planes move fast, ships and quakes barely change, fires come in satellite passes. */
-const DETAILS_POLL_MS: Record<Kind, number> = { aircraft: 30_000, earthquake: 60_000, vessel: 60_000, fire: 120_000 }
+const ALL_KINDS: Kind[] = ['aircraft', 'earthquake', 'vessel', 'fire', 'storm']
+/**
+ * Details poll per kind: planes move fast, ships and quakes barely change, fires
+ * come in satellite passes, GDACS revises a storm every ~6 h.
+ */
+const DETAILS_POLL_MS: Record<Kind, number> = {
+  aircraft: 30_000, earthquake: 60_000, vessel: 60_000, fire: 120_000, storm: 300_000,
+}
+/** Storm tracks and cones are refetched when a storm's row changes, and at least this often. */
+const STORMS_POLL_MS = 600_000
 /** Quake and fire ages (fade) are refreshed this often; the pulse itself animates on the GPU. */
 const AGE_TICK_MS = 30_000
 
@@ -32,11 +40,13 @@ export function GlobePage() {
   const eq = stores.earthquake
   const vs = stores.vessel
   const fi = stores.fire
+  const st = stores.storm
   // The stores are mutable; their version numbers are what changes per message.
   const acVersion = ac.version
   const eqVersion = eq.version
   const vsVersion = vs.version
   const fiVersion = fi.version
+  const stVersion = st.version
 
   // Glide state follows every change, before React renders the new layers.
   // Each GlideMotion ignores changes of other kinds.
@@ -110,9 +120,13 @@ export function GlobePage() {
         const id = fi.ids[info.object]
         if (id) return setSelection({ kind: 'fire', id })
       }
+      if (info.layer?.id === STORM_LAYER_ID && typeof info.object === 'number') {
+        const id = st.ids[info.object]
+        if (id) return setSelection({ kind: 'storm', id })
+      }
       setSelection(null)
     },
-    [ac, eq, vs, fi],
+    [ac, eq, vs, fi, st],
   )
 
   const selectQuake = useCallback(
@@ -131,10 +145,20 @@ export function GlobePage() {
   const showEq = kinds.includes('earthquake')
   const showVs = kinds.includes('vessel')
   const showFi = kinds.includes('fire')
+  const showSt = kinds.includes('storm')
   const acSelected = selection?.kind === 'aircraft' ? selectedSlot : null
   const eqSelected = selection?.kind === 'earthquake' ? selectedSlot : null
   const vsSelected = selection?.kind === 'vessel' ? selectedSlot : null
   const fiSelected = selection?.kind === 'fire' ? selectedSlot : null
+  const stSelected = selection?.kind === 'storm' ? selectedSlot : null
+  // Which storms are live and at which fix: a change refetches the tracks at once.
+  const stormKey = useMemo(
+    () => st.liveIds().sort().map((id) => `${id}@${st.num.t[st.slotOf(id)!]}`).join(','),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [st, stVersion],
+  )
+  const activeUrl = showSt && stormKey ? `/api/storms/active?v=${encodeURIComponent(stormKey)}` : null
+  const active = usePoll<StormData[]>(activeUrl, STORMS_POLL_MS)
   const trackData = selection?.kind === 'aircraft' ? (entity.data as AircraftDetails | null)?.track : null
   const track = useMemo(() => {
     if (!trackData || acSelected == null) return null
@@ -191,11 +215,15 @@ export function GlobePage() {
     () => fireLayers({ store: fi, version: fiVersion, visible: showFi, nowSec: ageNow, selectedSlot: fiSelected }),
     [fi, fiVersion, showFi, ageNow, fiSelected],
   )
-  // Fires (on the ground) under quakes under ships under planes: rings are big and
-  // translucent, planes fly over the sea.
+  const stLayers = useMemo(
+    () => stormLayers({ store: st, storms: active.data ?? [], version: stVersion, visible: showSt, selectedSlot: stSelected }),
+    [st, active.data, stVersion, showSt, stSelected],
+  )
+  // Fires (on the ground) under storm cones and tracks under quakes under ships
+  // under planes: rings are big and translucent, planes fly over the sea.
   const layers = useMemo(
-    () => [...fiLayers, ...eqLayers, ...vsLayers, ...acLayers],
-    [fiLayers, eqLayers, vsLayers, acLayers],
+    () => [...fiLayers, ...stLayers, ...eqLayers, ...vsLayers, ...acLayers],
+    [fiLayers, stLayers, eqLayers, vsLayers, acLayers],
   )
 
   const toggle = useCallback((k: Kind) => {
@@ -209,7 +237,7 @@ export function GlobePage() {
       <div className="vignette" aria-hidden="true" />
       <Header state={live.state} page="globe" everLive={live.lastUpdate > 0} />
       <div className="col col-left">
-        <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count }} onToggle={toggle} />
+        <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count, storm: st.count }} onToggle={toggle} />
       </div>
       <div className="col col-right">
         <RightNowPanel nowSec={nowSec} onSelectQuake={selectQuake} />

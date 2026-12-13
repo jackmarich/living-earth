@@ -7,13 +7,15 @@ export const FIELDS = {
   vessel: ['id', 'lon', 'lat', 'speed_ms', 'heading_deg', 't', 'name', 'cat', 'flag'],
   /** One row per 0.1° cell: centroid, max FRP (MW), detections, newest and oldest epochs. */
   fire: ['id', 'lon', 'lat', 'frp', 'n', 't', 't0'],
+  /** Latest fix of a current tropical cyclone; tracks and cone come from `/api/storms/active`. */
+  storm: ['id', 'lon', 'lat', 'wind_kmh', 't', 'name', 'alert'],
 } as const satisfies Record<string, readonly string[]>
 
 export type Kind = keyof typeof FIELDS
 export const KINDS = Object.keys(FIELDS) as Kind[]
 
 /** Fields stored as strings; every other non-id field is numeric (NaN = null). */
-export const STRING_FIELDS: ReadonlySet<string> = new Set(['callsign', 'place', 'name', 'cat', 'flag'])
+export const STRING_FIELDS: ReadonlySet<string> = new Set(['callsign', 'place', 'name', 'cat', 'flag', 'alert'])
 /** Numeric columns that are really booleans (stored 0/1). */
 export const BOOL_FIELDS: ReadonlySet<string> = new Set(['on_ground'])
 

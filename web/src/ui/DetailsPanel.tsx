@@ -1,13 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { LiveRow } from '../live/protocol'
-import { VESSEL_CAT_LABEL, altitudeColor, depthColor, fireColor, vesselColor, type VesselCat } from '../layers/colors'
+import { VESSEL_CAT_LABEL, altitudeColor, depthColor, fireColor, stormColor, vesselColor, type VesselCat } from '../layers/colors'
+import type { StormData } from '../layers/stormLayer'
 import { DASH, fmtAgo, fmtFeet, fmtHeading, fmtKnots } from './format'
 import { icaoCountry } from './icaoCountry'
 import { fetchRoute, routeCallsign, routeFits, type Airport, type FlightRoute } from './route'
 import { fetchVesselInfo, flagName, navStatusText, type VesselInfo } from './vesselInfo'
 import { fireSatellites, type FireDetection } from './fireInfo'
+import { fmtWind } from './stormInfo'
 
-export type Selection = { kind: 'aircraft' | 'earthquake' | 'vessel' | 'fire'; id: string }
+export type Selection = { kind: 'aircraft' | 'earthquake' | 'vessel' | 'fire' | 'storm'; id: string }
 
 export interface AircraftDetails {
   id: string
@@ -56,13 +58,17 @@ export interface FireDetails {
   detections: FireDetection[]
 }
 
-export type EntityDetails = AircraftDetails | QuakeDetails | VesselDetails | FireDetails
+/** `/api/entity/storm/{id}`: the storm's full record (tracks, cone, metadata). */
+export type StormDetails = StormData
+
+export type EntityDetails = AircraftDetails | QuakeDetails | VesselDetails | FireDetails | StormDetails
 
 const TITLES: Record<Selection['kind'], string> = {
   aircraft: 'Aircraft',
   earthquake: 'Earthquake',
   vessel: 'Ship',
   fire: 'Fire activity',
+  storm: 'Tropical cyclone',
 }
 
 export interface QuakeDetails {
@@ -126,6 +132,8 @@ export function DetailsPanel({
         <VesselBody id={selection.id} live={live} details={details as VesselDetails | null} nowSec={nowSec} />
       ) : selection.kind === 'fire' ? (
         <FireBody live={live} details={details as FireDetails | null} nowSec={nowSec} />
+      ) : selection.kind === 'storm' ? (
+        <StormBody id={selection.id} live={live} details={details as StormDetails | null} nowSec={nowSec} />
       ) : (
         <QuakeBody live={live} details={details as QuakeDetails | null} nowSec={nowSec} />
       )}
@@ -376,6 +384,59 @@ function FireBody({ live, details, nowSec }: { live: LiveRow | null; details: Fi
         Fire data:{' '}
         <a href="https://firms.modaps.eosdis.nasa.gov" target="_blank" rel="noreferrer">
           NASA FIRMS
+        </a>
+      </p>
+    </>
+  )
+}
+
+const utcTime = (t: number | null) => (t == null ? DASH : `${new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`)
+
+function StormBody({ id, live, details, nowSec }: { id: string; live: LiveRow | null; details: StormDetails | null; nowSec: number }) {
+  const src = (details as unknown as LiveRow | null) ?? live
+  const name = (typeof src?.name === 'string' && src.name.trim()) || id
+  const alert = typeof src?.alert === 'string' ? src.alert : null
+  const t = num(src?.t)
+  const updated = details?.updated ? Date.parse(details.updated) / 1000 : null
+  const countries = details?.countries?.length ? details.countries.join(', ') : details ? DASH : '…'
+  const color = rgb(stormColor(alert))
+  return (
+    <>
+      <div className="title">
+        <span className="swatch" style={{ background: color }} />
+        <span className="mono big">{name}</span>
+      </div>
+      <dl className="kvs">
+        <Row
+          k="Alert level"
+          v={
+            <>
+              <span className="swatch inline" style={{ background: color }} />
+              {alert ?? DASH}
+            </>
+          }
+        />
+        <Row k="Max wind" v={fmtWind(num(src?.wind_kmh))} />
+        <Row k="Category" v={details ? (details.category ?? DASH) : '…'} />
+        <Row k="Countries" v={countries} />
+        <Row k="Position" v={coord(num(src?.lat), num(src?.lon))} />
+        <Row k="Latest fix" v={t == null ? DASH : `${utcTime(t)} (${fmtAgo(nowSec - t)})`} />
+        <Row k="GDACS update" v={updated == null || Number.isNaN(updated) ? DASH : fmtAgo(nowSec - updated)} />
+      </dl>
+      {details?.ended ? (
+        <p className="dim small">No longer an active storm.</p>
+      ) : (
+        !live && <p className="dim small">No longer in the live view.</p>
+      )}
+      {details?.url && (
+        <a className="ext" href={details.url} target="_blank" rel="noreferrer">
+          Full report on GDACS ↗
+        </a>
+      )}
+      <p className="dim small route-note">
+        Storm data:{' '}
+        <a href="https://www.gdacs.org" target="_blank" rel="noreferrer">
+          GDACS
         </a>
       </p>
     </>

@@ -266,3 +266,25 @@ def test_fire_fixture_cells_all_land_in_a_named_region():
     assert (
         body["by_region"]["Africa"] > 0 and body["by_region"]["Australia & Oceania"] > 0
     )
+
+
+def storm_event(eid: str = "1001338") -> Event:
+    return Event(
+        source="gdacs", kind="storm", entity_id=eid, observed_at=NOW, received_at=NOW,
+        lon=127.4, lat=31.2,
+        attrs={"name": "CHAMPI-26", "alert": "Red", "wind_kmh": 296.3, "updated": NOW.isoformat(),
+               "past": [[127.4, 31.2, NOW.timestamp(), None]], "forecast": [], "cone": None},
+    )  # fmt: skip
+
+
+def test_storms_active_and_live_entity_without_postgres(app):
+    with TestClient(app) as c:
+        assert c.get("/api/storms/active").json() == []  # the normal case
+        app.state.live.apply(storm_event())
+        active = c.get("/api/storms/active").json()
+        assert [s["id"] for s in active] == ["1001338"]
+        assert active[0]["name"] == "CHAMPI-26" and active[0]["past"]
+        body = c.get("/api/entity/storm/1001338").json()
+        assert body == active[0]
+        # not live: only the database knows, and it is down
+        assert c.get("/api/entity/storm/other").status_code == 503

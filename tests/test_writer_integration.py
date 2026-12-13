@@ -89,7 +89,7 @@ def quake(mag: float, updated: datetime, eid: str = "us7000test") -> Event:
 async def test_migrate_idempotent(db_url):
     c = await asyncpg.connect(db_url)
     try:
-        assert await migrate(c) == ["001_init", "002_fires"]
+        assert await migrate(c) == ["001_init", "002_fires", "003_storms"]
         assert await migrate(c) == []
     finally:
         await c.close()
@@ -375,3 +375,64 @@ async def test_writer_stores_fires_from_stream_and_drops_bad_ones(redis, pool):
     async with pool.acquire() as c:
         assert await c.fetchval("SELECT count(*) FROM fire_detections") == 2
     assert (await redis.xpending(key, GROUP))["pending"] == 0
+
+
+def storm(
+    t: datetime, updated: datetime, wind: float = 100.0, ended: bool = False
+) -> Event:
+    attrs = {
+        "name": "CHAMPI-26", "alert": "Orange", "wind_kmh": wind, "category": "Typhoon",
+        "countries": ["Japan"], "url": "u", "episode": 46, "updated": updated.isoformat(),
+        "past": [[127.4, 31.2, t.timestamp(), None]], "forecast": [], "cone": None,
+    }  # fmt: skip
+    if ended:
+        attrs["ended"] = True
+    return Event(
+        source="gdacs", kind="storm", entity_id="1001338", observed_at=t, received_at=updated,
+        lon=127.4, lat=31.2, attrs=attrs,
+    )  # fmt: skip
+
+
+async def test_storms_upsert_latest_and_positions_for_replay(conn):
+    t1, t2 = T0, T0 + timedelta(hours=6)
+    await store_events(conn, [storm(t1, t1 + timedelta(hours=3), wind=100.0)])
+    await store_events(conn, [storm(t2, t2 + timedelta(hours=3), wind=150.0)])
+    await store_events(conn, [storm(t1, t1 + timedelta(hours=3), wind=50.0)])  # stale
+    rows = await conn.fetch("SELECT id, name, updated_at, data FROM storms")
+    assert len(rows) == 1
+    r = rows[0]
+    assert (r["id"], r["name"]) == ("1001338", "CHAMPI-26")
+    assert r["updated_at"] == t2 + timedelta(hours=3)
+    data = json.loads(r["data"])
+    assert data["wind_kmh"] == 150.0 and data["t"] == t2.timestamp()
+    assert data["id"] == "1001338" and data["lon"] == 127.4 and data["past"]
+    pos = await conn.fetch(
+        "SELECT entity_id, source, observed_at, attrs FROM positions "
+        "WHERE kind = 'storm' ORDER BY observed_at"
+    )
+    assert [p["observed_at"] for p in pos] == [t1, t1, t2]  # every fix, for replay
+    # Replay needs the marker, not the tracks: the position rows stay small.
+    assert json.loads(pos[2]["attrs"]) == {
+        "name": "CHAMPI-26",
+        "alert": "Orange",
+        "wind_kmh": 150.0,
+    }
+
+
+async def test_ended_storm_is_marked_and_adds_no_position(conn):
+    await store_events(conn, [storm(T0, T0 + timedelta(hours=3))])
+    await store_events(conn, [storm(T0, T0 + timedelta(hours=9), ended=True)])
+    data = json.loads(await conn.fetchval("SELECT data FROM storms"))
+    assert data["ended"] is True
+    n = await conn.fetchval("SELECT count(*) FROM positions WHERE kind = 'storm'")
+    assert n == 1
+
+
+async def test_writer_stores_storms_from_stream(redis, pool):
+    await publish(redis, [storm(T0, T0 + timedelta(hours=3))])
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 1
+    async with pool.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM storms") == 1
+    assert (await redis.xpending(stream_key("storm"), GROUP))["pending"] == 0

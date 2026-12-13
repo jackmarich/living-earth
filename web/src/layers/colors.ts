@@ -214,3 +214,24 @@ export function fireOpacity(ageSec: number): number {
   if (!Number.isFinite(ageSec)) return 0.25
   return 1 - 0.75 * Math.min(1, Math.max(0, ageSec) / DAY)
 }
+
+// --- storms --------------------------------------------------------------------
+
+/** GDACS alert levels, as sent by the API. */
+export const STORM_ALERTS = ['Green', 'Orange', 'Red'] as const
+export type StormAlert = (typeof STORM_ALERTS)[number]
+
+const STORM_COLORS: Record<StormAlert, RGB> = {
+  Green: [92, 224, 150],
+  Orange: [255, 166, 52],
+  Red: [255, 70, 84],
+}
+/** No alert level known: a pale cyan that reads as "weather", not as a level. */
+const STORM_UNKNOWN: RGB = [190, 214, 235]
+
+/** GDACS alert level to color. */
+export function stormColor(alert: string | null | undefined): RGB {
+  return STORM_COLORS[alert as StormAlert] ?? STORM_UNKNOWN
+}
+
+export const STORM_LEGEND = STORM_ALERTS.map((a) => ({ alert: a, label: `${a} alert`, css: `rgb(${STORM_COLORS[a].join(' ')})` }))

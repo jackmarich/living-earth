@@ -275,3 +275,28 @@ async def test_stats_now_fires(db_url):
     by = body["fires"]["by_region"]
     assert by["Europe"] == 1 and by["South America"] == 1 and by["Other"] == 1
     assert sum(by.values()) == 3
+
+
+def storm(eid: str, ended: bool = False) -> Event:
+    attrs = {
+        "name": "CHAMPI-26", "alert": "Red", "wind_kmh": 296.3, "category": "Typhoon",
+        "countries": ["Japan"], "url": "u", "episode": 46, "updated": NOW.isoformat(),
+        "past": [[127.4, 31.2, NOW.timestamp(), None]], "forecast": [], "cone": None,
+    }  # fmt: skip
+    if ended:
+        attrs["ended"] = True
+    return Event(
+        source="gdacs", kind="storm", entity_id=eid, observed_at=NOW, received_at=NOW,
+        lon=127.4, lat=31.2, attrs=attrs,
+    )  # fmt: skip
+
+
+async def test_entity_storm_from_storage(db_url):
+    await seed(db_url, [storm("1001338"), storm("1001338", ended=True)])
+    app = make_app(db_url)
+    with TestClient(app) as c:
+        body = c.get("/api/entity/storm/1001338").json()
+        assert c.get("/api/entity/storm/nope").status_code == 404
+        assert c.get("/api/storms/active").json() == []  # nothing live
+    assert body["id"] == "1001338" and body["ended"] is True
+    assert body["past"] == [[127.4, 31.2, NOW.timestamp(), None]]

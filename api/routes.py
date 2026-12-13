@@ -52,6 +52,7 @@ WHERE observed_at > $1 AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)::geogra
 ORDER BY observed_at DESC
 LIMIT $6
 """
+_STORM_SQL = "SELECT data FROM storms WHERE id = $1"
 
 
 def _json_obj(raw: Any) -> dict[str, Any]:
@@ -142,6 +143,28 @@ async def fire(cid: str, request: Request) -> dict[str, Any]:
         _detection(p) for p in pts if cell_id(p["lat"], p["lon"]) == cid
     ][:FIRE_DETECTIONS_MAX]
     return row
+
+
+@router.get("/entity/storm/{storm_id}")
+async def storm(storm_id: str, request: Request) -> dict[str, Any]:
+    """A storm's full record: tracks, cone, metadata (see shared/storms.py).
+    Live storms come from memory; a finished one from storage."""
+    data = request.app.state.live.storm(storm_id)
+    if data is not None:
+        return data
+    try:
+        rows = await request.app.state.db.fetch(_STORM_SQL, storm_id)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "database unavailable") from None
+    if not rows:
+        raise HTTPException(404, "unknown storm")
+    return _json_obj(rows[0]["data"])
+
+
+@router.get("/storms/active")
+async def storms_active(request: Request) -> list[dict[str, Any]]:
+    """Every live storm's full record (usually none: an empty list)."""
+    return request.app.state.live.storms()
 
 
 @router.get("/stats/now")

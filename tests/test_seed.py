@@ -25,8 +25,9 @@ ADMIN_URL = os.environ.get(
 async def test_seed_unreachable_postgres_starts_empty():
     live = LiveState()
     out = await seed_live_state("postgresql://nobody:x@127.0.0.1:1/none", live)
-    assert out == {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
-    assert live.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
+    zero = {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0, "storm": 0}
+    assert out == zero
+    assert live.counts() == zero
 
 
 @pytest_asyncio.fixture
@@ -80,7 +81,7 @@ async def test_seed_latest_row_per_aircraft_and_recent_quakes(db_url):
 
     live = LiveState()
     out = await seed_live_state(db_url, live, now=NOW)
-    assert out == {"aircraft": 2, "earthquake": 1, "vessel": 0, "fire": 0}
+    assert out == {"aircraft": 2, "earthquake": 1, "vessel": 0, "fire": 0, "storm": 0}
 
     snap = live.snapshot({"aircraft", "earthquake"})["layers"]
     ac = {r[0]: r for r in snap["aircraft"]["rows"]}
@@ -150,3 +151,35 @@ async def test_seed_rebuilds_fire_cells_from_last_24h(db_url):
     assert set(cells) == {"200:100", "-100:-600"}
     assert cells["200:100"][1:5] == [10.02, 20.02, 30.0, 2]
     assert cells["200:100"][5] == (NOW - timedelta(hours=1)).timestamp()
+
+
+def storm(eid: str, updated_age_h: float, ended: bool = False) -> Event:
+    updated = NOW - timedelta(hours=updated_age_h)
+    t = updated - timedelta(hours=3)
+    attrs = {
+        "name": f"S{eid}", "alert": "Green", "wind_kmh": 90.0, "category": "TS",
+        "countries": [], "url": "u", "episode": 1, "updated": updated.isoformat(),
+        "past": [[150.0, 15.0, t.timestamp(), None]], "forecast": [], "cone": None,
+    }  # fmt: skip
+    if ended:
+        attrs["ended"] = True
+    return Event(
+        source="gdacs", kind="storm", entity_id=eid, observed_at=t, received_at=updated,
+        lon=150.0, lat=15.0, attrs=attrs,
+    )  # fmt: skip
+
+
+@pytest.mark.integration
+async def test_seed_loads_live_storms(db_url):
+    c = await asyncpg.connect(db_url)
+    await store_events(
+        c, [storm("a", 1), storm("old", 7), storm("done", 1, ended=True)]
+    )
+    await c.close()
+    live = LiveState()
+    out = await seed_live_state(db_url, live, now=NOW)
+    assert out["storm"] == 1
+    assert [r[0] for r in live.snapshot({"storm"})["layers"]["storm"]["rows"]] == ["a"]
+    assert live.storm("a")["past"] == [
+        [150.0, 15.0, (NOW - timedelta(hours=4)).timestamp(), None]
+    ]

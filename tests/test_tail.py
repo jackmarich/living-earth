@@ -102,3 +102,9 @@ def test_fires_are_tailed_and_written():
     from writer.main import STREAMS as WRITER_STREAMS
 
     assert "events:fire" in STREAMS and "events:fire" in WRITER_STREAMS
+
+
+def test_storms_are_tailed_and_written():
+    from writer.main import STREAMS as WRITER_STREAMS
+
+    assert "events:storm" in STREAMS and "events:storm" in WRITER_STREAMS

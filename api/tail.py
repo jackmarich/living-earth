@@ -18,6 +18,7 @@ STREAMS = [
     stream_key("earthquake"),
     stream_key("vessel"),
     stream_key("fire"),
+    stream_key("storm"),
 ]
 BLOCK_MS = 1000
 BATCH = 1000

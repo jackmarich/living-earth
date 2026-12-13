@@ -52,7 +52,13 @@ def test_ws_default_is_all_kinds_after_timeout(app):
     app.state.live.apply(quake())
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         snap = ws.receive_json()  # client sends nothing: default after ~1 s
-        assert set(snap["layers"]) == {"aircraft", "earthquake", "vessel", "fire"}
+        assert set(snap["layers"]) == {
+            "aircraft",
+            "earthquake",
+            "vessel",
+            "fire",
+            "storm",
+        }
         assert len(snap["layers"]["aircraft"]["rows"]) == 1
 
 
@@ -105,6 +111,7 @@ def test_healthz(app):
             "earthquake": 0,
             "vessel": 0,
             "fire": 0,
+            "storm": 0,
         }
         assert "tail_ok" in body
 

@@ -161,8 +161,10 @@ def test_non_finite_and_bad_positions_dropped_from_wire():
 def test_unknown_kind_ignored():
     s = LiveState()
     e = plane()
-    s.apply(Event(**{**e.__dict__, "kind": "storm"}))
-    assert s.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
+    s.apply(Event(**{**e.__dict__, "kind": "tsunami"}))
+    assert s.counts() == {
+        "aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0, "storm": 0,
+    }  # fmt: skip
 
 
 def test_snapshot_size_10k():
@@ -319,3 +321,81 @@ def test_fire_snapshot_size_30k_cells():
         )  # fmt: skip
     raw = _dumps(s.snapshot({"fire"})).encode()
     assert len(raw) < 2_500_000
+
+
+# --- storms ------------------------------------------------------------------------
+
+
+def storm(
+    eid="1001338", t=T, updated=None, ended=False, lon=127.4, lat=31.2, wind=296.3
+):
+    attrs = {
+        "name": "CHAMPI-26", "alert": "Red", "wind_kmh": wind, "category": "Typhoon",
+        "countries": ["Japan"], "url": "https://www.gdacs.org/report", "episode": 46,
+        "updated": (updated or t).isoformat(), "past": [[lon, lat, t.timestamp(), None]],
+        "forecast": [[lon + 1, lat + 1, t.timestamp() + 21600, None]],
+        "cone": [[lon, lat], [lon + 1, lat], [lon, lat + 1], [lon, lat]],
+    }  # fmt: skip
+    if ended:
+        attrs["ended"] = True
+    return Event(
+        source="gdacs", kind="storm", entity_id=eid, observed_at=t, received_at=t,
+        lon=lon, lat=lat, attrs=attrs,
+    )  # fmt: skip
+
+
+def test_storm_fields_row_and_data():
+    assert FIELDS["storm"] == ["id", "lon", "lat", "wind_kmh", "t", "name", "alert"]
+    s = LiveState()
+    s.apply(storm())
+    assert rows(s.snapshot({"storm"}), "storm") == [
+        ["1001338", 127.4, 31.2, 296.3, T.timestamp(), "CHAMPI-26", "Red"]
+    ]
+    d = s.storm("1001338")
+    assert d["id"] == "1001338" and d["lon"] == 127.4 and d["t"] == T.timestamp()
+    assert d["name"] == "CHAMPI-26" and d["cone"][0] == [127.4, 31.2]
+    assert len(d["past"]) == 1 and len(d["forecast"]) == 1
+    assert s.storms() == [d]
+    assert s.storm("nope") is None
+
+
+def test_storm_expires_6h_after_its_last_gdacs_update():
+    s = LiveState()
+    # advisory 18:00, published by GDACS at 22:00: counts from the update
+    s.apply(storm(t=T, updated=T + timedelta(hours=4)))
+    s.expire(T + timedelta(hours=9, minutes=59))
+    assert s.counts()["storm"] == 1
+    s.drain_changes()
+    s.expire(T + timedelta(hours=10, seconds=1))
+    assert s.counts()["storm"] == 0 and s.storms() == []
+    assert s.drain_changes()["layers"]["storm"]["remove"] == ["1001338"]
+
+
+def test_storm_newer_update_replaces_older_is_ignored():
+    s = LiveState()
+    s.apply(storm(t=T, wind=100.0))
+    s.apply(storm(t=T + timedelta(hours=6), wind=150.0))
+    s.apply(storm(t=T, wind=50.0))  # late re-delivery of the old advisory
+    assert s.get("storm", "1001338")["wind_kmh"] == 150.0
+    assert s.storm("1001338")["wind_kmh"] == 150.0
+
+
+def test_ended_storm_is_removed_at_once_and_not_revived_by_older_events():
+    s = LiveState()
+    s.apply(storm(t=T))
+    s.drain_changes()
+    s.apply(storm(t=T, updated=T + timedelta(hours=1), ended=True))
+    assert s.counts()["storm"] == 0 and s.storms() == []
+    delta = s.drain_changes()["layers"]["storm"]
+    assert delta == {"upsert": [], "remove": ["1001338"]}
+    s.apply(storm(t=T))  # stale copy of the last advisory
+    assert s.counts()["storm"] == 0
+    s.apply(storm(t=T + timedelta(hours=30)))  # a genuinely newer revision
+    assert s.counts()["storm"] == 1
+
+
+def test_ended_storm_never_seen_is_harmless():
+    s = LiveState()
+    s.apply(storm(ended=True))
+    assert s.counts()["storm"] == 0
+    assert s.drain_changes()["layers"] == {}

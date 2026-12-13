@@ -11,6 +11,7 @@ from typing import Any
 from api.fire_cells import FireCells
 from shared.ais import ship_category
 from shared.events import Event
+from shared.storms import storm_data, storm_updated_at
 
 FIELDS: dict[str, list[str]] = {
     "aircraft": ["id", "lon", "lat", "alt_m", "speed_ms", "heading_deg", "t", "callsign", "on_ground"],
@@ -18,12 +19,15 @@ FIELDS: dict[str, list[str]] = {
     "vessel": ["id", "lon", "lat", "speed_ms", "heading_deg", "t", "name", "cat", "flag"],
     # One row per 0.1° cell: centroid, max FRP (MW), detections, newest and oldest epochs.
     "fire": ["id", "lon", "lat", "frp", "n", "t", "t0"],
+    # Latest fix of a current tropical cyclone (GDACS); tracks and cone via /api/storms/active.
+    "storm": ["id", "lon", "lat", "wind_kmh", "t", "name", "alert"],
 }  # fmt: skip
 
 AIRCRAFT_TTL_S = 900.0
 EARTHQUAKE_TTL_S = 24 * 3600.0
 VESSEL_TTL_S = 1800.0
 FIRE_TTL_S = 24 * 3600.0  # a detection counts in its cell for 24 h
+STORM_TTL_S = 6 * 3600.0  # after GDACS's last update (it revises every ~6 h)
 
 
 def _num(v: Any, digits: int) -> float | None:
@@ -76,7 +80,20 @@ def _vessel_row(e: Event) -> list[Any]:
     ]  # fmt: skip
 
 
-_ROW = {"aircraft": _aircraft_row, "earthquake": _earthquake_row, "vessel": _vessel_row}
+def _storm_row(e: Event) -> list[Any]:
+    a = e.attrs
+    return [
+        e.entity_id, round(e.lon, 4), round(e.lat, 4), _num(a.get("wind_kmh"), 1),
+        round(e.observed_at.timestamp(), 1), _text(a.get("name")), _text(a.get("alert")),
+    ]  # fmt: skip
+
+
+_ROW = {
+    "aircraft": _aircraft_row,
+    "earthquake": _earthquake_row,
+    "vessel": _vessel_row,
+    "storm": _storm_row,
+}
 
 
 class LiveState:
@@ -91,6 +108,10 @@ class LiveState:
         self._remove: dict[str, set[str]] = {k: set() for k in FIELDS}
         # Fires aggregate many detections into one row per cell (see fire_cells.py).
         self._fires = FireCells()
+        # Full storm records (tracks, cone) by id, and the version of storms that
+        # ended (so a late copy of an older advisory does not bring one back).
+        self._storm_data: dict[str, dict[str, Any]] = {}
+        self._storm_ended: dict[str, float] = {}
 
     def apply(self, e: Event) -> None:
         kind = e.kind
@@ -106,17 +127,46 @@ class LiveState:
             return
         observed = e.observed_at.timestamp()
         version = observed
+        seen = observed
         if kind == "earthquake":
             version = max(observed, _updated_epoch(e) or observed)
+        elif kind == "storm":
+            # Newer = a later GDACS update; the TTL also counts from it.
+            version = seen = max(observed, storm_updated_at(e).timestamp())
+            if e.attrs.get("ended") is True:
+                self._end_storm(e.entity_id, version)
+                return
+            if self._storm_ended.get(e.entity_id, -math.inf) >= version:
+                return
         held = self._version[kind].get(e.entity_id)
         if held is not None and version < held:
             return
         eid = e.entity_id
         self._rows[kind][eid] = _ROW[kind](e)
         self._version[kind][eid] = version
-        self._seen[kind][eid] = observed
+        self._seen[kind][eid] = seen
+        if kind == "storm":
+            self._storm_ended.pop(eid, None)
+            self._storm_data[eid] = storm_data(e)
         self._upsert[kind].add(eid)
         self._remove[kind].discard(eid)
+
+    def _end_storm(self, eid: str, version: float) -> None:
+        held = self._version["storm"].get(eid)
+        if held is not None and version < held:
+            return
+        self._storm_ended[eid] = max(version, self._storm_ended.get(eid, -math.inf))
+        if eid in self._rows["storm"]:
+            self._drop("storm", eid)
+
+    def _drop(self, kind: str, eid: str) -> None:
+        self._seen[kind].pop(eid, None)
+        del self._rows[kind][eid]
+        del self._version[kind][eid]
+        if kind == "storm":
+            self._storm_data.pop(eid, None)
+        self._upsert[kind].discard(eid)
+        self._remove[kind].add(eid)
 
     def _apply_fire(self, e: Event) -> None:
         t = e.observed_at.timestamp()
@@ -145,15 +195,14 @@ class LiveState:
             ("aircraft", AIRCRAFT_TTL_S),
             ("earthquake", EARTHQUAKE_TTL_S),
             ("vessel", VESSEL_TTL_S),
+            ("storm", STORM_TTL_S),
         ):
             seen = self._seen[kind]
-            dead = [eid for eid, s in seen.items() if t - s > ttl]
-            for eid in dead:
-                del seen[eid]
-                del self._rows[kind][eid]
-                del self._version[kind][eid]
-                self._upsert[kind].discard(eid)
-                self._remove[kind].add(eid)
+            for eid in [eid for eid, s in seen.items() if t - s > ttl]:
+                self._drop(kind, eid)
+        # An ended storm's marker outlives any copy of its advisories still in flight.
+        for eid in [i for i, v in self._storm_ended.items() if t - v > STORM_TTL_S]:
+            del self._storm_ended[eid]
 
     def snapshot(self, kinds: set[str]) -> dict[str, Any]:
         return {
@@ -186,6 +235,14 @@ class LiveState:
         """One entity's live row as {field: value}, or None."""
         row = self._rows.get(kind, {}).get(entity_id)
         return dict(zip(FIELDS[kind], row, strict=True)) if row is not None else None
+
+    def storm(self, entity_id: str) -> dict[str, Any] | None:
+        """A live storm's full record (see shared/storms.py), or None."""
+        return self._storm_data.get(entity_id)
+
+    def storms(self) -> list[dict[str, Any]]:
+        """Full records of every live storm."""
+        return list(self._storm_data.values())
 
     def rows(self, kind: str) -> list[list[Any]]:
         """A copy of all live rows of one kind (field order: FIELDS[kind])."""
