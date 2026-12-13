@@ -1,0 +1,39 @@
+{
+	# Internal listen ports; compose maps the same numbers on the host so
+	# Caddy's http->https redirect is correct for local tests on odd ports.
+	http_port {$HTTP_PORT:80}
+	https_port {$HTTPS_PORT:443}
+}
+
+# SITE_ADDRESS is a domain in production (automatic HTTPS) or "localhost"
+# locally (Caddy's internal CA, self-signed).
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# API and WebSocket (Caddy upgrades WebSockets transparently).
+	@backend path /api/* /ws
+	handle @backend {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		# Vite hashed assets never change: cache for a year.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		# index.html (and other unhashed files) must revalidate quickly.
+		@shell not path /assets/*
+		header @shell Cache-Control "public, max-age=60"
+		# SPA routes (/status) fall back to index.html.
+		try_files {path} /index.html
+		file_server
+	}
+}

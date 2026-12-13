@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.superpowers
+.env
+.env.*
+!.env.example
+**/node_modules
+web/dist
+**/__pycache__
+.pytest_cache
+.ruff_cache
+*.egg-info
+tests
+docs
+backups

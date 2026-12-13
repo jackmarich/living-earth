@@ -1,0 +1,97 @@
+# Deploying Living Earth (author runbook)
+
+Everything below is for you to run; none of it has been done yet. Local prod
+stack, CI workflows and `infra/backup.sh` are already written and tested.
+
+## 1. VPS
+
+1. Rent a Hetzner CX22-class server (4 GB RAM), Ubuntu 24.04, with your SSH key.
+2. SSH in and install Docker (official convenience script, includes the compose plugin):
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   usermod -aG docker "$USER"   # then log out and back in
+   ```
+3. Firewall: allow only 22, 80, 443 (tcp) and 443 (udp).
+   ```bash
+   ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw enable
+   ```
+4. Clone the repo to `~/living-earth` (the deploy workflow `cd`s there).
+   For a private repo, add a read-only deploy key first.
+   ```bash
+   git clone git@github.com:<you>/<repo>.git ~/living-earth
+   ```
+5. Create `~/living-earth/.env` from `.env.example`:
+   ```
+   POSTGRES_PASSWORD=<long random, e.g. openssl rand -hex 24>
+   SITE_ADDRESS=earth.example.com
+   ```
+   Leave `HTTP_PORT` / `HTTPS_PORT` unset (defaults 80 / 443).
+6. First start (later deploys do this automatically):
+   ```bash
+   cd ~/living-earth
+   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --build
+   ```
+
+## 2. DNS and HTTPS
+
+Add an `A` record for your domain/subdomain pointing at the server's IPv4
+(and `AAAA` for IPv6 if you want). Caddy gets the certificate automatically
+once DNS resolves and ports 80/443 are reachable; the domain is the
+`SITE_ADDRESS` value in `.env`. Check: `curl -I https://earth.example.com/`.
+`/status` should show both feeds OK after a minute or two.
+
+## 3. GitHub Actions deploy
+
+Repo -> Settings -> Secrets and variables -> Actions -> New repository secret:
+
+| Secret | Value |
+|---|---|
+| `DEPLOY_HOST` | server IP or hostname |
+| `DEPLOY_USER` | SSH user (the one that owns `~/living-earth` and is in the `docker` group) |
+| `DEPLOY_SSH_KEY` | private key (full PEM/OpenSSH text) whose public half is in that user's `~/.ssh/authorized_keys`. Use a dedicated key. |
+
+A push to `main` runs the tests, then SSHes in and runs `git pull --ff-only`
+plus `docker compose ... up -d --build`.
+
+## 4. Backups
+
+`infra/backup.sh` writes `living-<ts>.dump` (earthquakes, `pg_dump -Fc`) and
+`fetches-<ts>.csv.gz` into `~/living-earth/backups/`, keeping 14 days.
+(`fetches` is a hypertable, so it is exported as CSV; a plain `pg_dump --table`
+would silently save zero rows.) Cron, as the deploy user (`crontab -e`):
+
+```
+17 3 * * * /home/<user>/living-earth/infra/backup.sh >> /home/<user>/living-earth/backups/backup.log 2>&1
+```
+
+Run it once by hand and test a restore into a scratch database:
+
+```bash
+cd ~/living-earth && infra/backup.sh
+c() { docker compose --env-file .env -f infra/docker-compose.prod.yml exec -T db "$@"; }
+c psql -U living -d living -qc "CREATE DATABASE scratch_restore"
+c psql -U living -d scratch_restore -qc "CREATE EXTENSION postgis"
+c pg_restore -U living -d scratch_restore --no-owner < backups/living-<ts>.dump
+c psql -U living -d scratch_restore -Atc "select count(*) from earthquakes"
+c psql -U living -d living -qc "DROP DATABASE scratch_restore"
+```
+
+To restore for real into a fresh stack: start it (the writer creates the
+tables), `pg_restore --clean --if-exists -d living` the dump, and
+`gunzip -c fetches-<ts>.csv.gz | psql ... -c "\copy fetches FROM STDIN WITH CSV HEADER"`.
+Copy `backups/` off the server occasionally; it lives on the same disk.
+
+## 5. Uptime checks (UptimeRobot, free)
+
+Create two HTTP(s) monitors, 5 min interval, email alert to you:
+
+1. `https://<your-domain>/api/healthz` (expect 200)
+2. `https://<your-domain>/` (expect 200)
+
+## Running the prod stack locally
+
+```bash
+printf 'POSTGRES_PASSWORD=dev\nSITE_ADDRESS=localhost\nHTTP_PORT=8080\nHTTPS_PORT=8443\n' > .env
+docker compose -p living-prod --env-file .env -f infra/docker-compose.prod.yml up -d --build
+curl -k https://localhost:8443/api/healthz
+```
