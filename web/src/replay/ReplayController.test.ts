@@ -72,7 +72,8 @@ class FakeApi {
       const at = Number(u.searchParams.get('at'))
       if (at < now - 24 * H) throw new Error('HTTP 400')
       const layers: Record<string, unknown> = {}
-      for (const kind of KINDS) {
+      const only = u.searchParams.get('kinds')?.split(',') as Kind[] | undefined
+      for (const kind of only ?? KINDS) {
         const latest = new Map<string, Fix>()
         for (const f of this.fixes[kind]) {
           const t = f.t as number
@@ -273,6 +274,13 @@ describe('prefetch', () => {
       expect(first).toContain(`/api/replay/positions?kind=${kind}&from=${B}&to=${B + SLICE_S}`)
     }
     expect(rc.nowSec()).toBe(T) // paused: all of that came before the clock moved
+    // Slice refreshes ask only for what they use; the seek asked for everything.
+    const states = api.urls.filter((u) => u.includes('/state'))
+    expect(states[0]).toBe(`/api/replay/state?at=${T}`)
+    expect(states.slice(1)).toEqual([
+      `/api/replay/state?at=${B}&kinds=earthquake,fire`,
+      `/api/replay/state?at=${B + SLICE_S}&kinds=earthquake,fire`,
+    ])
     expect(api.maxInFlight).toBe(1)
     // And it doesn't run ahead: no third slice while two are buffered.
     expect(first.some((u) => u.includes(`from=${B + SLICE_S}`))).toBe(false)
@@ -360,5 +368,61 @@ describe('leaving replay', () => {
     make().stop()
     expect(st.aircraft.has('live')).toBe(true)
     expect(emitted).toEqual([])
+  })
+
+  it('a paused seek at the clamp edge stays in replay', async () => {
+    make().start(NOW) // clamped to now - HANDOFF_S
+    await advance(0)
+    await advance(2000)
+    expect(ended).toBe(0)
+    expect(rc.view.active).toBe(true)
+  })
+})
+
+describe('stale generations', () => {
+  it('rapid seeks send exactly one /state after the one in flight', async () => {
+    const T = NOW - 6 * H
+    api.hold = true
+    make().start(T)
+    await advance(0)
+    for (let i = 1; i <= 8; i++) void rc.seek(T + i * 600)
+    await advance(0)
+    api.hold = false
+    api.release()
+    await advance(0)
+    const states = api.urls.filter((u) => u.startsWith('/api/replay/state?at=') && !u.includes('kinds='))
+    expect(states).toEqual([`/api/replay/state?at=${T}`, `/api/replay/state?at=${T + 8 * 600}`])
+    expect(rc.nowSec()).toBe(T + 8 * 600)
+  })
+
+  it("a seek during a pump doesn't send the old slice's remaining requests", async () => {
+    const T = NOW - 6 * H
+    make().start(T)
+    await advance(0)
+    // Let the seek's state land, then hold the first slice request.
+    api.urls = []
+    api.hold = true
+    rc.seek(T + 2 * H)
+    await advance(0)
+    api.release() // the new /state
+    await advance(0)
+    expect(api.urls.at(-1)).toContain(`kind=aircraft&from=${T + 2 * H}`)
+    const sent = api.urls.length
+    void rc.seek(T + 4 * H) // the pump of T + 2 h is mid-slice
+    api.hold = false
+    api.release()
+    await advance(1000)
+    const after = api.urls.slice(sent)
+    expect(after.some((u) => u.includes(`from=${T + 2 * H}`) || u.includes(`at=${T + 2 * H + SLICE_S}`))).toBe(false)
+    expect(after[0]).toBe(`/api/replay/state?at=${T + 4 * H}`)
+  })
+
+  it('aborts the request in flight when its generation ends', async () => {
+    const signals: AbortSignal[] = []
+    api.hold = true
+    make({ fetchJson: (url, signal) => (signal && signals.push(signal), api.fetch(url)) }).start(NOW - 6 * H)
+    await advance(0)
+    rc.stop()
+    expect(signals[0].aborted).toBe(true)
   })
 })

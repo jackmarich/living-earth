@@ -154,7 +154,11 @@ def _slice_body(kind: str, frm: float, to: float, recs: list[Any]) -> bytes:
 
 
 def _state_body(
-    t: float, movers: dict[str, list[Any]], quakes: list[Any], fires: list[Any]
+    t: float,
+    kinds: Sequence[str],
+    movers: dict[str, list[Any]],
+    quakes: list[Any],
+    fires: list[Any],
 ) -> bytes:
     # "Seed as of `t`": quakes and fire cells fold in a LiveState clocked at `t`.
     live = LiveState(clock=lambda: t)
@@ -168,8 +172,19 @@ def _state_body(
             "rows": mover_rows(k, movers[k]) if k in movers else live.rows(k),
         }
         for k in FIELDS
+        if k in kinds
     }
     return _dumps({"at": t, "layers": layers})
+
+
+def _kinds(raw: str | None) -> list[str]:
+    """`?kinds=a,b`: a subset of FIELDS (default all); 400 on anything else."""
+    if raw is None:
+        return list(FIELDS)
+    kinds = raw.split(",")
+    if not raw or any(k not in FIELDS for k in kinds):
+        raise HTTPException(400, f"kinds must be a comma list of {', '.join(FIELDS)}")
+    return [k for k in FIELDS if k in kinds]
 
 
 def _finite(name: str, t: float) -> float:
@@ -220,13 +235,15 @@ async def positions(
 
 
 @router.get("/state")
-async def state(request: Request, at: float) -> Response:
-    """`?at=<epoch>`: the world at one instant, as a live snapshot would have shown
-    it: the latest fix per aircraft/vessel/storm within its live TTL before `at`,
-    earthquakes of the 24 h before `at`, and fire cells built from the detections
-    of the 24 h before `at` (the same aggregation as live)."""
+async def state(request: Request, at: float, kinds: str | None = None) -> Response:
+    """`?at=<epoch>[&kinds=a,b]`: the world at one instant, as a live snapshot
+    would have shown it: the latest fix per aircraft/vessel/storm within its live
+    TTL before `at`, earthquakes of the 24 h before `at`, and fire cells built
+    from the detections of the 24 h before `at` (the same aggregation as live).
+    `kinds` limits the layers (and the queries) to those kinds; default all."""
     t = _finite("at", at)
     _check_recent("at", t)
+    want = _kinds(kinds)
     end = _dt(t)
 
     def since(ttl_s: float) -> datetime:
@@ -239,10 +256,19 @@ async def state(request: Request, at: float) -> Response:
                 movers = {
                     kind: await db.fetch(_LATEST_SQL[kind], since(_TTL[kind]), end)
                     for kind in MOVERS
+                    if kind in want
                 }
-                quakes = await db.fetch(_QUAKE_SQL, since(EARTHQUAKE_TTL_S), end)
-                fires = await db.fetch(_FIRE_SQL, since(FIRE_TTL_S), end)
+                quakes = (
+                    await db.fetch(_QUAKE_SQL, since(EARTHQUAKE_TTL_S), end)
+                    if "earthquake" in want
+                    else []
+                )
+                fires = (
+                    await db.fetch(_FIRE_SQL, since(FIRE_TTL_S), end)
+                    if "fire" in want
+                    else []
+                )
         except Exception:  # noqa: BLE001  (TimeoutError included)
             raise HTTPException(503, "database unavailable") from None
-        body = await asyncio.to_thread(_state_body, t, movers, quakes, fires)
+        body = await asyncio.to_thread(_state_body, t, want, movers, quakes, fires)
     return _json(body)

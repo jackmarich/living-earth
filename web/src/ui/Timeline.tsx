@@ -181,7 +181,7 @@ export function Timeline({
           aria-valuemin={Math.round(start)}
           aria-valuemax={Math.round(live)}
           aria-valuenow={Math.round(shown)}
-          aria-valuetext={view.active ? `${fmtReplayTime(shown)} UTC` : 'Live'}
+          aria-valuetext={view.active || drag !== null ? `${fmtReplayTime(shown)} UTC` : 'Live'}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

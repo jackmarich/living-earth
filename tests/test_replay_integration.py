@@ -237,3 +237,32 @@ async def test_state_rejects_instants_older_than_24h(db_url):
         )
         assert c.get("/api/replay/state", params={"at": "inf"}).status_code == 400
         assert c.get("/api/replay/state", params={"at": now}).status_code == 200
+
+
+async def test_state_kinds_filters_layers(db_url):
+    T = 2 * 3600.0
+    await seed(
+        db_url,
+        [plane("a", T - 100), ship("v", T - 100), quake("q", T - 600),
+         fire("f", T - 600, 10.01, 20.01, 5.0)],
+    )  # fmt: skip
+    with client(db_url) as c:
+        res = c.get(
+            "/api/replay/state", params={"at": BS + T, "kinds": "earthquake,fire"}
+        )
+        assert res.status_code == 200
+        layers = res.json()["layers"]
+        assert set(layers) == {"earthquake", "fire"}
+        assert [r[0] for r in layers["earthquake"]["rows"]] == ["q"]
+        assert len(layers["fire"]["rows"]) == 1
+        # Default: every kind.
+        full = c.get("/api/replay/state", params={"at": BS + T}).json()["layers"]
+        assert set(full) == set(FIELDS)
+        assert [r[0] for r in full["aircraft"]["rows"]] == ["a"]
+
+
+async def test_state_rejects_unknown_kinds(db_url):
+    with client(db_url) as c:
+        for bad in ("plane", "earthquake,nope", ""):
+            res = c.get("/api/replay/state", params={"at": BS, "kinds": bad})
+            assert res.status_code == 400, bad

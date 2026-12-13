@@ -116,8 +116,8 @@ export interface ReplayView {
 
 export interface ReplayDeps {
   stores: Record<Kind, KindStore>
-  /** GET as JSON; must throw on a non-2xx answer. */
-  fetchJson?: (url: string) => Promise<unknown>
+  /** GET as JSON; must throw on a non-2xx answer. Aborted when its generation ends. */
+  fetchJson?: (url: string, signal?: AbortSignal) => Promise<unknown>
   /** Wall clock in ms. Default `Date.now`. */
   wallMs?: () => number
   /** Live server time in epoch seconds ("now"). */
@@ -129,8 +129,8 @@ export interface ReplayDeps {
   kinds?: Kind[]
 }
 
-async function defaultFetch(url: string): Promise<unknown> {
-  const r = await fetch(url, { headers: { accept: 'application/json' } })
+async function defaultFetch(url: string, signal?: AbortSignal): Promise<unknown> {
+  const r = await fetch(url, { signal, headers: { accept: 'application/json' } })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return r.json()
 }
@@ -141,7 +141,7 @@ export class ReplayController {
   }
 
   private stores: Record<Kind, KindStore>
-  private fetchJson: (url: string) => Promise<unknown>
+  private fetchJson: (url: string, signal?: AbortSignal) => Promise<unknown>
   private wallMs: () => number
   private serverNow: () => number
   private emitChanges: (changes: LiveChange[]) => void
@@ -155,6 +155,8 @@ export class ReplayController {
   private loadedUntil = 0
   /** Bumped by every seek and stop; answers of an older generation are dropped. */
   private gen = 0
+  /** Aborted (and replaced) with every new generation. */
+  private abort = new AbortController()
   private pumping = false
   private retryAt = 0
   private failedSeek: number | null = null
@@ -216,7 +218,7 @@ export class ReplayController {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     if (!this.view.active) return // the stores hold live rows: not ours to clear
-    this.gen++
+    this.newGen()
     this.pumping = false
     this.failedSeek = null
     this.resetBuffers()
@@ -262,7 +264,7 @@ export class ReplayController {
   async seek(atSec: number): Promise<void> {
     if (!this.view.active) return // `start` enters replay
     const at = Math.round(Math.max(this.earliest(), Math.min(atSec, this.serverNow() - HANDOFF_S)))
-    const gen = ++this.gen
+    const gen = this.newGen()
     this.pumping = false
     this.failedSeek = null
     this.anchorSec = at
@@ -273,7 +275,7 @@ export class ReplayController {
     this.setView({ loading: true, buffering: false })
     let body: StateBody
     try {
-      body = (await this.request(`/api/replay/state?at=${at}`)) as StateBody
+      body = (await this.request(`/api/replay/state?at=${at}`, gen)) as StateBody
     } catch (e) {
       if (gen !== this.gen) return
       this.failedSeek = at
@@ -307,7 +309,7 @@ export class ReplayController {
 
     const now = this.nowSec()
     const live = this.serverNow()
-    if (now >= live - HANDOFF_S) {
+    if (this.view.playing && now >= live - HANDOFF_S) {
       this.stop()
       this.onEnd()
       return
@@ -331,8 +333,23 @@ export class ReplayController {
 
   // -- loading ------------------------------------------------------------
 
-  private request(url: string): Promise<unknown> {
-    const p = this.chain.then(() => this.fetchJson(url))
+  /** End the current generation: its queued requests are skipped, the one in flight aborted. */
+  private newGen(): number {
+    this.abort.abort()
+    this.abort = new AbortController()
+    return ++this.gen
+  }
+
+  /**
+   * Queue one GET behind the others. If `gen` is over by the time its turn
+   * comes, it is never sent (rejects instead): a burst of seeks costs the
+   * one-at-a-time server one query, not one per seek.
+   */
+  private request(url: string, gen: number): Promise<unknown> {
+    const signal = this.abort.signal
+    const p = this.chain.then(() =>
+      gen !== this.gen ? Promise.reject(new Error('stale replay request')) : this.fetchJson(url, signal),
+    )
     this.chain = p.catch(() => {})
     return p
   }
@@ -355,12 +372,15 @@ export class ReplayController {
     try {
       for (const kind of MOVERS) {
         if (!this.kinds.has(kind)) continue
-        const body = (await this.request(`/api/replay/positions?kind=${kind}&from=${from}&to=${to}`)) as RowsLayer
+        const url = `/api/replay/positions?kind=${kind}&from=${from}&to=${to}`
+        const body = (await this.request(url, gen)) as RowsLayer
         if (gen !== this.gen) return
         movers.push([kind, body])
       }
-      if (this.kinds.has('earthquake') || this.kinds.has('fire')) {
-        state = (await this.request(`/api/replay/state?at=${to}`)) as StateBody
+      // Only what a slice refresh uses: quakes and fire cells, not every mover again.
+      const refresh = (['earthquake', 'fire'] as const).filter((k) => this.kinds.has(k))
+      if (refresh.length) {
+        state = (await this.request(`/api/replay/state?at=${to}&kinds=${refresh.join(',')}`, gen)) as StateBody
         if (gen !== this.gen) return
       }
     } catch (e) {
