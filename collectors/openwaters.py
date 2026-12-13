@@ -50,7 +50,7 @@ MAX_AGE_S = 1800
 MAX_MMSI = 999_999_999
 
 BASE_Z = 4
-MAX_Z = 7
+MAX_Z = 8
 SPLIT_AT = 1900  # raw features in the response
 MERGE_BELOW = 400  # children's summed counts
 THIN_CELLS = 64  # thinned tiles hold at most one feature per extent/64 cell
@@ -213,7 +213,7 @@ class _State:
 
 
 class VesselTileScheduler:
-    """Quadtree of Web Mercator tiles, z4 (256 tiles) down to z7; always fetch
+    """Quadtree of Web Mercator tiles, z4 (256 tiles) down to z8; always fetch
     the most overdue leaf. Thinned or near-full tiles split into children;
     children whose summed counts drop below 400 merge back."""
 

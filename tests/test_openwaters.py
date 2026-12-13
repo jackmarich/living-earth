@@ -255,7 +255,7 @@ def test_thinned_signature_is_one_point_per_64_unit_cell():
     )  # buffer points don't count
 
 
-def test_real_tiles_one_thinned_one_not():
+def test_real_fixture_tile_is_detected_as_thinned():
     # The fixture (5/16/10, fetched without filters) is thinned: no 64-unit cell holds two vessels.
     extent, points = decode_points(FIXTURE, "vessels")
     assert looks_thinned(points, extent)
@@ -270,7 +270,7 @@ def leaves(s):
 
 def test_base_grid_is_zoom_4():
     s = VesselTileScheduler(start=NOW)
-    assert BASE_Z == 4 and MAX_Z == 7
+    assert BASE_Z == 4 and MAX_Z == 8
     assert len(leaves(s)) == 256 and all(z == 4 for z, _, _ in leaves(s))
 
 
@@ -303,15 +303,15 @@ def test_no_split_below_threshold():
     assert (4, 8, 5) in leaves(s)
 
 
-def test_never_splits_beyond_zoom_7():
+def test_never_splits_beyond_max_zoom():
     s = VesselTileScheduler(start=NOW)
     key = (4, 8, 5)
     for _ in range(5):
         s.record(key, NOW, 1950)
         z, x, y = key
         key = (z + 1, 2 * x, 2 * y) if z < MAX_Z else key
-    assert key == (7, 64, 40) and key in leaves(s)
-    assert max(z for z, _, _ in leaves(s)) == 7
+    assert key == (8, 128, 80) and key in leaves(s)
+    assert max(z for z, _, _ in leaves(s)) == 8
 
 
 def _split_and_fetch(s, counts, thinned=(False, False, False, False), at=NOW):
@@ -394,7 +394,7 @@ def test_restore_rebuilds_the_split_tree():
     t = NOW - timedelta(seconds=60)
     assert s.restore("6/32/20", t, 700)
     assert s.restore("4/0/0", t, 3)
-    assert not s.restore("8/0/0", t, 3)  # beyond max zoom
+    assert not s.restore("9/0/0", t, 3)  # beyond max zoom
     assert not s.restore("3/0/0", t, 3)
     assert not s.restore("5/99/0", t, 3)
     got = leaves(s)
@@ -420,7 +420,8 @@ def test_changes_report_new_and_removed_tiles():
 
 
 def test_demand_fits_budget_for_a_plausible_world():
-    """~60 busy tiles split to z7, the rest sparse or empty: under 2 req/s."""
+    """The 256 base tiles, one in three holding 50 vessels (300 s) and the rest
+    empty (1,800 s): demand stays under the 1.8 req/s budget."""
     s = VesselTileScheduler(start=NOW)
     for i, k in enumerate(sorted(leaves(s))):
         s.record(k, NOW, 0 if i % 3 else 50)
