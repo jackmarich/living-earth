@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import detail from '../../../tests/fixtures/openwaters_vessel_detail.json'
+import detail from './fixtures/openwaters_vessel_detail.json'
 import { fetchVesselInfo, flagName, navStatusText, parseVesselInfo } from './vesselInfo'
 
 /** A ship with a destination and ETA (the recorded fixture has neither). */

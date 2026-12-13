@@ -56,19 +56,50 @@ and stores positions for 7 days.
 - How we use it: the browser calls adsbdb directly, only when a viewer clicks a plane, and keeps answers in memory for that page only. Nothing is stored or proxied by our server. The panel credits adsbdb and labels the route "scheduled", since routes are matched by callsign and can be wrong or out of date.
 - CSP: `connect-src` allows `https://api.adsbdb.com`.
 
-## aisstream.io (ships, v2)
+## Open Waters AIS (ships, CHOSEN for v2, added 2026-12-13)
+
+- Page: https://openwaters.io/ais/
+- Tiles: `GET https://ais.openwaters.io/v1/vessels/tiles/{z}/{x}/{y}`, anonymous Mapbox Vector Tiles (layer `vessels`, extent 4096, Point features). The collector decodes them with a hand-written MVT reader (no new dependency).
+- Details: `GET https://ais.openwaters.io/v1/vessels/{mmsi}` returns destination, ETA, callsign, IMO, draught and an `attribution` object. CORS is `*`.
+- Auth: none. No API key.
+- Limits: 600 tile requests/min per address; tiles over 2,000 vessels are thinned (the collector splits busy tiles into children so ships are not hidden); 120 detail requests/min per viewer address.
+- Terms: the free tier is non-commercial, which fits this site (no ads, no resale). Attribution: "Ship data: Open Waters AIS" linking https://openwaters.io/ais/, plus the per-ship upstream credit (`attribution` from the detail call, else the tile `source`) in the ship panel.
+- How we use it: the collector sends `User-Agent: living-earth/2 (+https://earth.jackmarich.com)`, stays at about 2 request starts a second, drops features older than 30 minutes and anything that is not a vessel (base stations, aids to navigation), and stores a ship at most once per 5 minutes. The browser fetches the detail call directly on click, so destination and ETA are never proxied or stored by the server. CSP `connect-src` allows `https://ais.openwaters.io`.
+- Why chosen: aisstream.io (below) shuts down on 2026-12-31, and Open Waters needs no key and offers anonymous tiles that suit a map.
+
+## aisstream.io (ships): REJECTED, shuts down 2026-12-31
 
 - Docs: https://aisstream.io/documentation
-- Verdict: **UNCLEAR.** No terms on redistribution, commercial use or
+- Verdict: **UNCLEAR terms, and going away.** No terms on redistribution, commercial use or
   attribution on the docs page; separate terms page not checked.
-- **Major v2 risk (confirmed from its own docs, re-fetched):** "aisstream.io
-  will be deprecated and shut down on December 31, 2026 (UTC)." v2 ships need
-  another source.
+- **Confirmed from its own docs, re-fetched:** "aisstream.io
+  will be deprecated and shut down on December 31, 2026 (UTC)." That is why v2 ships use Open Waters.
 - Auth: API key in the subscription message over WSS, server-side only
   ("Direct browser connections are not permitted"). New key creation is
   currently disabled.
 - Limits: 3 connections per account, 3 per IP, 1 subscription update/s,
   200 MMSI filters, no SLA.
+
+## NASA FIRMS (wildfires, CHOSEN for v2, added 2026-12-13)
+
+- Site: https://firms.modaps.eosdis.nasa.gov
+- Files (public, no key): `https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv` and `.../noaa-21-viirs-c2/csv/J2_VIIRS_C2_Global_24h.csv`. Each is the last 24 hours of VIIRS 375 m active fire detections, worldwide.
+- Auth: none for these public files (the keyed API is not used).
+- Limits: no rate limit found for the public files. The collector polls every 15 minutes, sends conditional requests when the server supports them, and caps events per poll.
+- Terms: NASA FIRMS data is open. Attribution: "Fire data: NASA FIRMS" linking https://firms.modaps.eosdis.nasa.gov. We did not read a separate license page for the public CSVs; the attribution is what we show.
+- How we use it: drop `confidence == "low"`; de-duplicate detections (the same file is re-served every poll, so the stream and database must not grow 96 times a day); the live layer aggregates to 0.1 degree cells (about 18,500 active cells from about 180k detections a day, measured on 2026-12-13). Detections are stored for 30 days (compressed after 2 days), cells expire from the live view 24 hours after their newest detection.
+- Why chosen: global, free, no key, and updated within hours of the satellite pass. The files change in bursts as satellites pass, so a quiet poll is normal.
+
+## GDACS (tropical cyclones, CHOSEN for v2, added 2026-12-13)
+
+- Site: https://www.gdacs.org
+- Event list: `https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC&fromdate=<YYYY-MM-DD>&todate=<YYYY-MM-DD>`. **HTTP 204 means no events**, which is the normal case when no cyclone is active.
+- Geometry: `https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=TC&eventid=<id>&episodeid=<ep>` (track and forecast cone). A storm is current when `properties.iscurrent == "true"`.
+- Auth: none.
+- Limits: none stated. GDACS updates about every 6 hours; the collector polls every 15 minutes. A bare HTTP client user agent times out, so the collector sends a browser-like one: `Mozilla/5.0 (compatible; living-earth/2; +https://earth.jackmarich.com)`.
+- Terms: we did not find or read a license page; the data is shown with attribution "Storm data: GDACS" linking https://www.gdacs.org, for a free non-commercial site.
+- How we use it: a storm is removed from the live view at once when it is no longer current, otherwise 6 hours after its last GDACS update. A 204 is a successful empty poll.
+- Why chosen: global. NHC covers only the Atlantic and eastern Pacific.
 
 ## Flight feeds considered after OpenSky was rejected
 

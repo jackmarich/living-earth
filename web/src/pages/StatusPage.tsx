@@ -3,7 +3,7 @@ import { Attribution } from '../ui/Attribution'
 import { Header } from '../ui/Header'
 import { DASH, fmtAgo, fmtBytes, fmtCount, fmtDuration } from '../ui/format'
 import { usePoll } from '../ui/usePoll'
-import { FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, feedHealth, fmtLag, schedulerLoad, type Health, type Status } from './statusModel'
+import { FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, feedHealth, fmtLag, schedulerLoad, type FeedMeta, type Health, type Status } from './statusModel'
 
 function useNow(everyMs: number) {
   const [now, setNow] = useState(() => Date.now())
@@ -73,7 +73,7 @@ export function StatusPage() {
               </thead>
               <tbody>
                 {(data?.feeds ?? []).map((f) => {
-                  const meta = FEED_NAMES[f.source] ?? { name: f.source, what: '', href: '' }
+                  const meta: FeedMeta = FEED_NAMES[f.source] ?? { name: f.source, what: '', href: '' }
                   const h = feedHealth(f, now)
                   return (
                     <tr key={f.source}>
@@ -83,6 +83,7 @@ export function StatusPage() {
                           {meta.name}
                         </a>
                         <div className="dim small">{meta.what}</div>
+                        {meta.note && <div className="dim small">{meta.note}</div>}
                       </td>
                       <td className="mono">{f.last_ok_at ? fmtAgo((now - Date.parse(f.last_ok_at)) / 1000) : DASH}</td>
                       <td className="mono r">{f.events_per_min == null ? DASH : f.events_per_min.toFixed(1)}</td>

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { feedHealth, fmtLag, schedulerLoad, type FeedStatus } from './statusModel'
+import { FEED_NAMES, feedHealth, fmtLag, schedulerLoad, type FeedStatus } from './statusModel'
 
-const feed = (last_ok_at: string | null): FeedStatus => ({
-  source: 'usgs', last_ok_at, events_per_min: null, median_lag_s: null, errors_24h: null,
+const feed = (last_ok_at: string | null, source = 'usgs'): FeedStatus => ({
+  source, last_ok_at, events_per_min: null, median_lag_s: null, errors_24h: null,
 })
 
 describe('feedHealth', () => {
@@ -15,6 +15,36 @@ describe('feedHealth', () => {
   it('is unknown with no success yet or an unparseable time', () => {
     expect(feedHealth(feed(null), now)).toBe('unknown')
     expect(feedHealth(feed('garbage'), now)).toBe('unknown')
+  })
+})
+
+describe('feeds', () => {
+  it('names all five feeds the API reports, with an attribution link each', () => {
+    for (const k of ['usgs', 'adsbfi', 'openwaters', 'firms', 'gdacs']) {
+      expect(FEED_NAMES[k]?.name).toBeTruthy()
+      expect(FEED_NAMES[k]?.href).toMatch(/^https:\/\//)
+    }
+  })
+  it('explains the bursty and rare feeds', () => {
+    expect(FEED_NAMES.firms.note).toMatch(/satellite pass/i)
+    expect(FEED_NAMES.gdacs.note).toMatch(/no active (storms|tropical cyclones).*healthy/i)
+  })
+})
+
+describe('feedHealth for slow feeds', () => {
+  const now = Date.parse('2026-12-13T12:00:00Z')
+  it('a 15 min poller is ok 14 min after its last success, not stale', () => {
+    const t = '2026-12-13T11:46:00+00:00'
+    expect(feedHealth(feed(t), now)).toBe('stale')
+    expect(feedHealth(feed(t, 'firms'), now)).toBe('ok')
+    expect(feedHealth(feed(t, 'gdacs'), now)).toBe('ok')
+  })
+  it('still goes stale then down when a slow feed really stops', () => {
+    expect(feedHealth(feed('2026-12-13T11:10:00+00:00', 'firms'), now)).toBe('stale')
+    expect(feedHealth(feed('2026-12-13T09:00:00+00:00', 'firms'), now)).toBe('down')
+  })
+  it('an unknown source uses the default thresholds', () => {
+    expect(feedHealth(feed('2026-12-13T11:50:00+00:00', 'other'), now)).toBe('stale')
   })
 })
 

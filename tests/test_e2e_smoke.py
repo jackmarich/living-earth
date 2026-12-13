@@ -193,6 +193,10 @@ async def test_collectors_to_db_and_websocket(db_url, redis):
     assert {r[0] for r in snap["layers"]["aircraft"]["rows"]} >= plane_ids
     assert {r[0] for r in snap["layers"]["earthquake"]["rows"]} >= quake_ids
     assert snap["layers"]["aircraft"]["fields"][:3] == ["id", "lon", "lat"]
+    # v2 kinds are in the snapshot even before their feeds have produced anything.
+    for kind in ("vessel", "fire", "storm"):
+        assert snap["layers"][kind]["fields"][:3] == ["id", "lon", "lat"], kind
+        assert isinstance(snap["layers"][kind]["rows"], list)
     assert pos_ids >= plane_ids
     assert eq_ids >= quake_ids
     assert fetch_sources == {"usgs", "adsbfi"}

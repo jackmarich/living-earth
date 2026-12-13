@@ -1,6 +1,9 @@
 # Deploying Living Earth (author runbook)
 
-Everything below is for you to run; none of it has been done yet. Local prod
+Everything below is for you to run; none of it has been done yet.
+v2 adds no new service, secret or environment variable: the `collectors` service
+runs all five feeds (`usgs adsbfi openwaters firms gdacs`), none of which needs
+an API key, and the container memory limits still total 3,456 MB. Local prod
 stack, CI workflows and `infra/backup.sh` are already written and tested.
 
 ## 1. VPS
@@ -49,7 +52,7 @@ Add an `A` record for your domain/subdomain pointing at the server's IPv4
 (and `AAAA` for IPv6 if you want). Caddy gets the certificate automatically
 once DNS resolves and ports 80/443 are reachable; the domain is the
 `SITE_ADDRESS` value in `.env`. Check: `curl -I https://earth.example.com/`.
-`/status` should show both feeds OK after a minute or two.
+`/status` lists five feeds: usgs, adsb.fi, Open Waters, FIRMS and GDACS. USGS, adsb.fi and Open Waters go green within a minute or two. FIRMS and GDACS poll every 15 minutes, so they can take up to that long; GDACS reporting zero events is healthy (no active cyclones).
 
 ## 3. GitHub Actions deploy
 
@@ -137,6 +140,14 @@ Create two HTTP(s) monitors, 5 min interval, email alert to you:
 
 1. `https://<your-domain>/api/healthz` (expect 200)
 2. `https://<your-domain>/` (expect 200)
+
+## v2 notes
+
+- Ships, fires and storms need no keys. The only egress is HTTPS to `ais.openwaters.io`, `firms.modaps.eosdis.nasa.gov` and `www.gdacs.org`; the browser also calls `ais.openwaters.io` directly for ship details, which `infra/Caddyfile` allows in `connect-src`.
+- Migrations `002_fires`, `003_storms` and `004_replay` run automatically when the writer starts. The first deploy of v2 builds the partial replay index on `positions`.
+- Fire detections are kept 30 days (compressed after 2); positions stay a 7-day window. Neither is in `infra/backup.sh`, which saves only earthquakes and `fetches`.
+- Redis is 512 MB with `noeviction` and per-kind stream length caps (`shared/streams.py`), so a stalled writer makes the collectors fail loudly instead of Redis evicting data.
+- Check after deploy: `curl -s https://<your-domain>/api/status` lists five feeds, and the WebSocket snapshot carries `aircraft`, `earthquake`, `vessel`, `fire` and `storm` layers.
 
 ## Running the prod stack locally
 

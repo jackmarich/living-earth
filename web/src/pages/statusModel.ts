@@ -36,18 +36,51 @@ export type Health = { ok: boolean; failed?: string[]; checks?: Record<string, b
 
 export const STATUS_POLL_MS = 10_000
 
-export const FEED_NAMES: Record<string, { name: string; what: string; href: string }> = {
-  adsbfi: { name: 'adsb.fi', what: 'Flights · tiled 250 NM radius queries', href: 'https://adsb.fi' },
-  usgs: { name: 'USGS', what: 'Earthquakes · past-hour GeoJSON, 60 s', href: 'https://earthquake.usgs.gov' },
+export interface FeedMeta {
+  name: string
+  what: string
+  href: string
+  /** How often the collector polls, when slower than the default thresholds assume. */
+  pollS?: number
+  /** Shown under the feed: why a quiet row can still be healthy. */
+  note?: string
 }
 
-/** Freshness of a feed from its last successful fetch. */
+export const FEED_NAMES: Record<string, FeedMeta> = {
+  adsbfi: { name: 'adsb.fi', what: 'Flights · tiled 250 NM radius queries', href: 'https://adsb.fi' },
+  usgs: { name: 'USGS', what: 'Earthquakes · past-hour GeoJSON, 60 s', href: 'https://earthquake.usgs.gov' },
+  openwaters: {
+    name: 'Open Waters AIS',
+    what: 'Ships · vector tiles, split where busy',
+    href: 'https://openwaters.io/ais/',
+  },
+  firms: {
+    name: 'NASA FIRMS',
+    what: 'Fires · VIIRS 24 h CSVs, polled every 15 min',
+    href: 'https://firms.modaps.eosdis.nasa.gov',
+    pollS: 900,
+    note: 'Bursty: the files change in satellite passes, so many polls find nothing new and events per minute swing.',
+  },
+  gdacs: {
+    name: 'GDACS',
+    what: 'Tropical cyclones · event list, polled every 15 min',
+    href: 'https://www.gdacs.org',
+    pollS: 900,
+    note: 'Rare: no active storms is the normal state and healthy (0 events is a successful poll).',
+  },
+}
+
+/**
+ * Freshness of a feed from its last successful fetch. The default is for
+ * feeds polled every minute or so; a slow poller gets proportionally longer.
+ */
 export function feedHealth(f: FeedStatus, nowMs: number): 'ok' | 'stale' | 'down' | 'unknown' {
   if (!f.last_ok_at) return 'unknown'
   const age = (nowMs - Date.parse(f.last_ok_at)) / 1000
   if (!Number.isFinite(age)) return 'unknown'
-  if (age < 180) return 'ok'
-  if (age < 900) return 'stale'
+  const poll = FEED_NAMES[f.source]?.pollS ?? 0
+  if (age < Math.max(180, 2.5 * poll)) return 'ok'
+  if (age < Math.max(900, 4 * poll)) return 'stale'
   return 'down'
 }
 
