@@ -14,6 +14,7 @@ from fastapi import FastAPI
 
 from api.db import Db
 from api.live_state import LiveState
+from api.replay import reset_slots as reset_replay_slots
 from api.replay import router as replay_router
 from api.routes import router as api_router
 from api.seed import seed_live_state
@@ -59,6 +60,7 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tasks: list[asyncio.Task[None]] = []
+        reset_replay_slots(app)  # bound to this loop, fresh on every startup
         redis = app.state.redis
         ids = None
         if tail:

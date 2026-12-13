@@ -8,6 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -101,3 +102,44 @@ def test_state_deadline_covers_the_whole_request(monkeypatch):
     with TestClient(app) as c:
         body = c.get("/api/replay/state", params={"at": time.time()}).json()
     assert all(layer["rows"] == [] for layer in body["layers"].values())
+
+
+class CountingDb(SlowDb):
+    """SlowDb that records the most queries in flight at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_flight = self.peak = 0
+
+    async def fetch(self, sql: str, *args: Any, **kw: Any) -> list[Any]:
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        try:
+            return await super().fetch(sql, *args, **kw)
+        finally:
+            self.in_flight -= 1
+
+
+async def test_replay_requests_run_one_at_a_time():
+    app = create_app(tail=False, seed=False, redis_url="redis://localhost:6379/15")
+    app.state.db = db = CountingDb()
+    transport = httpx.ASGITransport(
+        app=app
+    )  # no lifespan: the semaphore is made lazily
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+        now = time.time()
+        res = await asyncio.gather(
+            c.get("/api/replay/positions", params={"kind": "vessel", "from": now - 60, "to": now}),
+            c.get("/api/replay/positions", params={"kind": "storm", "from": now - 60, "to": now}),
+            c.get("/api/replay/state", params={"at": now}),
+        )  # fmt: skip
+    assert [r.status_code for r in res] == [200, 200, 200]
+    assert db.calls == 7 and db.peak == 1
+
+
+def test_each_startup_makes_a_fresh_semaphore():
+    app = create_app(tail=False, seed=False, redis_url="redis://localhost:6379/15")
+    with TestClient(app):
+        first = app.state.replay_slots
+    with TestClient(app):
+        assert app.state.replay_slots is not first

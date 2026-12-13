@@ -5,7 +5,7 @@ into the same stores as the live socket. Movers' rows come from the same
 builders as live (`MOVER_ROW`), fed straight from the database records.
 
 The API runs one event loop for every live viewer: row building and JSON run in
-a worker thread, and at most two replay requests are in flight at once (the API
+a worker thread, and one replay request is in flight at a time (the API
 container's memory also holds the live state and the socket hub).
 """
 
@@ -44,9 +44,22 @@ STATE_TIMEOUT_S = 3.0  # all of /state's queries together
 MOVERS = ("aircraft", "vessel", "storm")
 _TTL = {"aircraft": AIRCRAFT_TTL_S, "vessel": VESSEL_TTL_S, "storm": STORM_TTL_S}
 
-# At most two replay requests query and build at once (a full aircraft slice adds
+# One replay request queries and builds at a time (a full aircraft slice adds
 # ~80 MB to the process at its peak, measured); the others wait their turn.
-_SLOTS = asyncio.Semaphore(2)
+REPLAY_CONCURRENCY = 1
+
+
+def reset_slots(app: Any) -> None:
+    """A fresh replay semaphore, made at app startup inside the serving loop."""
+    app.state.replay_slots = asyncio.Semaphore(REPLAY_CONCURRENCY)
+
+
+def _slots(request: Request) -> asyncio.Semaphore:
+    state = request.app.state
+    if getattr(state, "replay_slots", None) is None:  # served without a lifespan
+        reset_slots(request.app)
+    return state.replay_slots
+
 
 # Only the attrs each row builder reads (api/live_state.py), not the whole document.
 ATTR_KEYS = {
@@ -195,7 +208,7 @@ async def positions(
     if not 0 <= to - frm <= SLICE_MAX_S:
         raise HTTPException(400, "need from <= to <= from + 900")
     _check_recent("from", frm)
-    async with _SLOTS:
+    async with _slots(request):
         try:
             recs = await request.app.state.db.fetch(
                 _SLICE_SQL[kind], _dt(frm), _dt(to), timeout=REPLAY_TIMEOUT_S
@@ -220,7 +233,7 @@ async def state(request: Request, at: float) -> Response:
         return end - timedelta(seconds=ttl_s)
 
     db = request.app.state.db
-    async with _SLOTS:
+    async with _slots(request):
         try:
             async with asyncio.timeout(STATE_TIMEOUT_S):  # one deadline for all
                 movers = {
