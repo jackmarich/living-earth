@@ -34,7 +34,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[dev]"
+          cache-dependency-path: |
+            pyproject.toml
+            constraints.txt
+      - run: pip install -c constraints.txt -e ".[dev]"
       - name: Unit tests
         run: pytest
       - name: Integration tests
