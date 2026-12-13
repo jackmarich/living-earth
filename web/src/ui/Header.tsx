@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ConnectionState } from '../live/LiveClient'
-import { fmtUtcClock } from './format'
+import { fmtReplayTime, fmtUtcClock } from './format'
 
 function UtcClock() {
   const [now, setNow] = useState(() => Date.now())
@@ -15,15 +15,32 @@ function UtcClock() {
   )
 }
 
+/** The replay clock, redrawn every second (at 60x that is a minute of replay). */
+function ReplayClock({ nowSec }: { nowSec: () => number }) {
+  const [, redraw] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => redraw((n) => n + 1), 1000)
+    return () => clearInterval(id)
+  }, [])
+  return (
+    <span className="hdr-clock mono" aria-label="Replay time, UTC">
+      {fmtReplayTime(nowSec())} <span className="dim">UTC</span>
+    </span>
+  )
+}
+
 export function Header({
   state,
   page,
   everLive = true,
+  replayClock = null,
 }: {
   state: ConnectionState | null
   page: 'globe' | 'status'
   /** False until the first live connection: shows "Connecting" instead of "Reconnecting". */
   everLive?: boolean
+  /** Set while replaying: the state reads "Replay" and the clock shows replay time. */
+  replayClock?: (() => number) | null
 }) {
   return (
     <header className="hdr">
@@ -36,13 +53,20 @@ export function Header({
         <span>Living Earth</span>
       </a>
       <nav className="hdr-right">
-        {state && (
-          <span className={`hdr-state ${state}`} role="status">
+        {replayClock ? (
+          <span className="hdr-state replay" role="status">
             <i aria-hidden="true" />
-            {state === 'live' ? 'Live' : everLive ? 'Reconnecting' : 'Connecting'}
+            Replay
           </span>
+        ) : (
+          state && (
+            <span className={`hdr-state ${state}`} role="status">
+              <i aria-hidden="true" />
+              {state === 'live' ? 'Live' : everLive ? 'Reconnecting' : 'Connecting'}
+            </span>
+          )
         )}
-        <UtcClock />
+        {replayClock ? <ReplayClock nowSec={replayClock} /> : <UtcClock />}
         {page === 'globe' ? (
           <a className="hdr-link" href="/status">
             Status

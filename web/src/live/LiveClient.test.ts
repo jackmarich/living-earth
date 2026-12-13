@@ -425,4 +425,53 @@ describe('LiveClient hardening', () => {
     ws().recv(delta([ac('x', 1, 1)]))
     expect(client.layers.aircraft.has('x')).toBe(false)
   })
+
+  it('pause() closes the socket, stops reconnecting and empties the stores', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([ac('a', 1, 1), ac('b', 2, 2)]))
+    const calls: LiveChange[][] = []
+    client.subscribe((c) => calls.push(c))
+    const sock = ws()
+    client.pause()
+    expect(sock.closedWith).toBe(1000)
+    expect(client.layers.aircraft.count).toBe(0)
+    const cleared = calls.flat().find((c) => c.kind === 'aircraft')!
+    expect(cleared.snapshot).toBe(true) // no glide out of nowhere
+    expect(cleared.removed).toHaveLength(2)
+    // No reconnect, and a late message on the old socket changes nothing.
+    vi.advanceTimersByTime(120_000)
+    expect(FakeSocket.all).toHaveLength(1)
+    sock.recv(delta([ac('late', 3, 3)]))
+    expect(client.layers.aircraft.has('late')).toBe(false)
+  })
+
+  it('resume() drops rows written by others and resyncs from a fresh snapshot', () => {
+    const { client, ws } = make()
+    ws().open()
+    client.pause()
+    client.layers.aircraft.upsert(AC, ac('replayed', 5, 5))
+    client.resume()
+    expect(client.layers.aircraft.has('replayed')).toBe(false)
+    expect(FakeSocket.all).toHaveLength(2)
+    ws().open()
+    expect(client.awaitingSnapshot).toBe(true)
+    ws().recv(delta([ac('d', 1, 1)]))
+    expect(client.layers.aircraft.has('d')).toBe(false) // deltas wait for the snapshot
+    ws().recv(snapshot([ac('fresh', 1, 1)]))
+    expect(client.layers.aircraft.liveIds()).toEqual(['fresh'])
+  })
+
+  it('notify() forwards outside changes to listeners and bumps the view', () => {
+    const { client } = make()
+    const calls: LiveChange[][] = []
+    client.subscribe((c) => calls.push(c))
+    const seq = client.view.seq
+    const change: LiveChange = { kind: 'aircraft', snapshot: false, upserted: [0], prev: [null], removed: [] }
+    client.notify([change])
+    expect(calls).toEqual([[change]])
+    expect(client.view.seq).toBe(seq + 1)
+    client.notify([])
+    expect(calls).toHaveLength(1)
+  })
 })

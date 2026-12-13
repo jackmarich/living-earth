@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fmtAgo, fmtBytes, fmtCount, fmtDuration, fmtFeet, fmtHeading, fmtKnots, fmtUtcClock } from './format'
+import { fmtAgo, fmtBytes, fmtCount, fmtDuration, fmtFeet, fmtHeading, fmtKnots, fmtReplayTime, fmtUtcClock } from './format'
 
 describe('format', () => {
   it('counts use thin grouping and dash for null', () => {
@@ -35,5 +35,11 @@ describe('format', () => {
   })
   it('UTC clock', () => {
     expect(fmtUtcClock(Date.UTC(2026, 11, 13, 12, 4, 31))).toBe('12:04:31')
+  })
+})
+
+describe('fmtReplayTime', () => {
+  it('shows day, month and UTC time of an epoch', () => {
+    expect(fmtReplayTime(Date.UTC(2026, 11, 12, 14, 5, 9) / 1000)).toBe('12 Dec 14:05:09')
   })
 })

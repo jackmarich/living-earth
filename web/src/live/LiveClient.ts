@@ -188,6 +188,37 @@ export class LiveClient {
     this.connect()
   }
 
+  /**
+   * Replay: close the socket and stop reconnecting, and empty every store so
+   * no live row is left to mix with replayed ones. `resume()` undoes it.
+   */
+  pause(): void {
+    this.stop()
+    this.clear()
+  }
+
+  /** Back to live: drop whatever is in the stores (replayed rows) and reconnect for a fresh snapshot. */
+  resume(): void {
+    this.clear()
+    this.start()
+  }
+
+  /** Empty every store, notifying listeners like a snapshot that removed everything. */
+  clear(): void {
+    const changes = clearStores(this.layers, KINDS)
+    if (changes.length) this.notify(changes)
+  }
+
+  /**
+   * Tell listeners about store changes made by someone else (the replay
+   * controller writes into these same stores).
+   */
+  notify(changes: LiveChange[]): void {
+    if (changes.length === 0) return
+    this.view = { ...this.view, seq: this.view.seq + 1 }
+    this.emit(changes)
+  }
+
   stop(): void {
     this.running = false
     if (this.watchdog) clearInterval(this.watchdog)
@@ -404,6 +435,22 @@ export class LiveClient {
   private emit(changes: LiveChange[]): void {
     for (const cb of [...this.listeners]) cb(changes)
   }
+}
+
+/** Remove every entity of `kinds`; returns one snapshot change per kind that had any. */
+export function clearStores(stores: Record<Kind, KindStore>, kinds: readonly Kind[]): LiveChange[] {
+  const out: LiveChange[] = []
+  for (const kind of kinds) {
+    const store = stores[kind]
+    if (store.count === 0) continue
+    const change: LiveChange = { kind, snapshot: true, upserted: [], prev: [], removed: [] }
+    for (const id of store.liveIds()) {
+      const slot = store.remove(id)
+      if (slot !== undefined) change.removed.push(slot)
+    }
+    out.push(change)
+  }
+  return out
 }
 
 /** A slot freed and re-used within one message is an upsert (with prev = null), not a removal. */

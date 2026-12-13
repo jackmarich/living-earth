@@ -57,3 +57,10 @@ export function fmtBytes(b: number | null | undefined): string {
 export function fmtUtcClock(ms: number): string {
   return new Date(ms).toISOString().slice(11, 19)
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** Replay time (epoch seconds) as "12 Dec 14:05:09", in UTC. */
+export function fmtReplayTime(sec: number): string {
+  const d = new Date(sec * 1000)
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.toISOString().slice(11, 19)}`
+}

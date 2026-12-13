@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { PickingInfo } from '@deck.gl/core'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { Globe } from '../map/Globe'
@@ -18,6 +18,8 @@ import { RightNowPanel } from '../ui/RightNowPanel'
 import { DetailsPanel, type AircraftDetails, type EntityDetails, type Selection, type VesselDetails } from '../ui/DetailsPanel'
 import { Attribution } from '../ui/Attribution'
 import { usePoll } from '../ui/usePoll'
+import { Timeline } from '../ui/Timeline'
+import { ReplayController } from '../replay/ReplayController'
 
 const ALL_KINDS: Kind[] = ['aircraft', 'earthquake', 'vessel', 'fire', 'storm']
 /**
@@ -31,6 +33,8 @@ const DETAILS_POLL_MS: Record<Kind, number> = {
 const STORMS_POLL_MS = 600_000
 /** Quake and fire ages (fade) are refreshed this often; the pulse itself animates on the GPU. */
 const AGE_TICK_MS = 30_000
+/** In replay, ages move up to 60x faster. */
+const REPLAY_AGE_TICK_MS = 1000
 
 export function GlobePage() {
   const [kinds, setKinds] = useState<Kind[]>(ALL_KINDS)
@@ -48,41 +52,81 @@ export function GlobePage() {
   const fiVersion = fi.version
   const stVersion = st.version
 
+  // -- replay -----------------------------------------------------------------
+  // The replay controller writes into the same stores and notifies through the
+  // client, so layers and glide state follow it exactly as they follow live.
+  const [replay] = useState(
+    () =>
+      new ReplayController({
+        stores: client.layers,
+        serverNow: () => client.serverNow(),
+        emit: (changes) => client.notify(changes),
+        onEnd: () => client.resume(), // reached now: the stores are empty, resync live
+        kinds,
+      }),
+  )
+  const replaySubscribe = useCallback((cb: () => void) => replay.subscribe(cb), [replay])
+  const replayView = useSyncExternalStore(replaySubscribe, () => replay.view)
+  const replaying = replayView.active
+  useEffect(() => replay.setKinds(kinds), [replay, kinds])
+  useEffect(() => () => replay.stop(), [replay])
+  const enterReplay = useCallback(
+    (at: number) => {
+      client.pause() // closes the socket and clears the live rows
+      replay.start(at)
+    },
+    [client, replay],
+  )
+  const goLive = useCallback(() => {
+    replay.stop() // clears the replayed rows
+    client.resume() // fresh snapshot
+  }, [client, replay])
+  /** The clock everything is drawn at: live server time, or the replay clock. */
+  const clock = useCallback(() => (replay.active ? replay.nowSec() : client.serverNow()), [client, replay])
+  const serverNow = useCallback(() => client.serverNow(), [client])
+
   // Glide state follows every change, before React renders the new layers.
   // Each GlideMotion ignores changes of other kinds.
   const [motion] = useState(() => new AircraftMotion())
   const [vsMotion] = useState(() => new VesselMotion())
   useEffect(
     () => client.subscribe((changes) => {
-      const now = client.serverNow()
+      const now = clock()
       for (const ch of changes) {
         motion.apply(stores.aircraft, ch, now)
         vsMotion.apply(stores.vessel, ch, now)
       }
     }),
-    [client, motion, vsMotion, stores],
+    [client, motion, vsMotion, stores, clock],
   )
   const extensions = useMemo(() => {
-    const nowMs = () => client.serverNow() * 1000
+    const nowMs = () => clock() * 1000
     // One oriented extension per icon layer; one plain one shared by the rings.
     return {
       plane: new MotionExtension({ nowMs, orient: true }),
       ship: new MotionExtension({ nowMs, orient: true }),
       ring: new MotionExtension({ nowMs }),
     }
-  }, [client])
+  }, [clock])
 
   const [ageNow, setAgeNow] = useState(() => client.serverNow())
   useEffect(() => {
-    const id = setInterval(() => setAgeNow(client.serverNow()), AGE_TICK_MS)
+    const id = setInterval(() => setAgeNow(clock()), replaying ? REPLAY_AGE_TICK_MS : AGE_TICK_MS)
     return () => clearInterval(id)
-  }, [client])
+  }, [clock, replaying])
 
   // -- selection ------------------------------------------------------------
-  const [picked, setSelection] = useState<Selection | null>(null)
+  // Each selection belongs to live or to replay: switching between them drops it.
+  const [picked, setPicked] = useState<{ sel: Selection; replay: boolean } | null>(null)
+  const setSelection = useCallback(
+    (sel: Selection | null) => setPicked(sel && { sel, replay: replay.active }),
+    [replay],
+  )
   // A selection whose layer is switched off is dropped.
-  const selection = picked && kinds.includes(picked.kind) ? picked : null
-  const entityUrl = selection ? `/api/entity/${selection.kind}/${encodeURIComponent(selection.id)}` : null
+  const selection = picked && picked.replay === replaying && kinds.includes(picked.sel.kind) ? picked.sel : null
+  // Replay details come from the store row alone: the entity endpoint describes now, not then.
+  const entityUrl =
+    selection && !replaying ? `/api/entity/${selection.kind}/${encodeURIComponent(selection.id)}` : null
   const entity = usePoll<EntityDetails>(entityUrl, selection ? DETAILS_POLL_MS[selection.kind] : 60_000)
   const store = selection ? stores[selection.kind] : null
   const selectedSlot = selection && store ? (store.slotOf(selection.id) ?? null) : null
@@ -93,7 +137,7 @@ export function GlobePage() {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setSelection(null)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selection])
+  }, [selection, setSelection])
 
   const mapRef = useRef<MapLibreMap | null>(null)
   const onLoad = useCallback((map: MapLibreMap) => {
@@ -126,7 +170,7 @@ export function GlobePage() {
       }
       setSelection(null)
     },
-    [ac, eq, vs, fi, st],
+    [ac, eq, vs, fi, st, setSelection],
   )
 
   const selectQuake = useCallback(
@@ -137,7 +181,7 @@ export function GlobePage() {
       if (slot === undefined || !map) return
       map.flyTo({ center: [eq.num.lon[slot], eq.num.lat[slot]], zoom: Math.max(map.getZoom(), 3), duration: 1800 })
     },
-    [eq],
+    [eq, setSelection],
   )
 
   // -- layers ---------------------------------------------------------------
@@ -162,10 +206,10 @@ export function GlobePage() {
   const trackData = selection?.kind === 'aircraft' ? (entity.data as AircraftDetails | null)?.track : null
   const track = useMemo(() => {
     if (!trackData || acSelected == null) return null
-    return selectedTrail(trackData, motion.state(ac, acSelected), client.serverNow())
+    return selectedTrail(trackData, motion.state(ac, acSelected), clock())
     // acVersion / ageNow: re-extend the trail to where the plane is drawn now.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackData, acSelected, ac, motion, client, acVersion, ageNow])
+  }, [trackData, acSelected, ac, motion, clock, acVersion, ageNow])
 
   // The 10k-instance layer depends on data and visibility only; a selection
   // change or track poll rebuilds just the small overlay layers.
@@ -187,10 +231,10 @@ export function GlobePage() {
   const vsTrackData = selection?.kind === 'vessel' ? (entity.data as VesselDetails | null)?.track : null
   const vsTrack = useMemo(() => {
     if (!vsTrackData || vsSelected == null) return null
-    return selectedTrail(vsTrackData, vsMotion.state(vs, vsSelected), client.serverNow())
+    return selectedTrail(vsTrackData, vsMotion.state(vs, vsSelected), clock())
     // vsVersion / ageNow: re-extend the trail to where the ship is drawn now.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [vsTrackData, vsSelected, vs, vsMotion, client, vsVersion, ageNow])
+  }, [vsTrackData, vsSelected, vs, vsMotion, clock, vsVersion, ageNow])
   const vsMain = useMemo(
     () => vesselMainLayer({ store: vs, motion: vsMotion, extension: extensions.ship, version: vsVersion, visible: showVs }),
     [vs, vsMotion, extensions, vsVersion, showVs],
@@ -230,17 +274,17 @@ export function GlobePage() {
     setKinds((ks) => (ks.includes(k) ? ks.filter((x) => x !== k) : [...ks, k]))
   }, [])
 
-  const nowSec = client.serverNow()
+  const nowSec = clock()
   return (
     <div className="app">
       <Globe layers={layers} onLoad={onLoad} onClick={onClick} />
       <div className="vignette" aria-hidden="true" />
-      <Header state={live.state} page="globe" everLive={live.lastUpdate > 0} />
+      <Header state={live.state} page="globe" everLive={live.lastUpdate > 0} replayClock={replaying ? clock : null} />
       <div className="col col-left">
         <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count, storm: st.count }} onToggle={toggle} />
       </div>
       <div className="col col-right">
-        <RightNowPanel nowSec={nowSec} onSelectQuake={selectQuake} />
+        <RightNowPanel nowSec={client.serverNow()} onSelectQuake={selectQuake} />
         {selection && (
           <DetailsPanel
             key={`${selection.kind}:${selection.id}`}
@@ -253,6 +297,7 @@ export function GlobePage() {
           />
         )}
       </div>
+      <Timeline replay={replay} serverNow={serverNow} onEnter={enterReplay} onLive={goLive} escapeBusy={selection !== null} />
       <Attribution />
     </div>
   )
