@@ -226,6 +226,15 @@ def make_collector(
     state = _State()
 
     async def fetch() -> list[Event]:
+        try:
+            return await _poll()
+        except UpstreamError:
+            # Back to the normal cadence (run_polling backs off from it), so a
+            # failing FIRMS is not downloaded again every minute.
+            state.backlog = False
+            raise
+
+    async def _poll() -> list[Event]:
         downloads = [
             await _download(client, url, state.validators.get(url, _Validators()))
             for url in URLS

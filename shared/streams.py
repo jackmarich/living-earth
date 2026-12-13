@@ -12,7 +12,11 @@ from typing import Any, Literal
 from shared.events import Event, Kind, Source, _text
 
 FETCH_STREAM = "fetches"
-EVENTS_MAXLEN = 200_000
+EVENTS_MAXLEN = 200_000  # per stream, unless STREAM_MAXLEN says otherwise
+# Prod Redis has maxmemory 512 MB with noeviction. A stream only buffers events
+# for the writer and the API tail, so the big kinds get shorter caps (a capped
+# FIRMS poll publishes at most 20k fires, well under 50k).
+STREAM_MAXLEN: dict[str, int] = {"fire": 50_000, "vessel": 100_000}
 DAY_KEY_TTL_S = 3 * 86400  # today's counter, plus a little history, then gone
 
 Cause = Literal["ok", "upstream", "internal"]
@@ -20,6 +24,10 @@ Cause = Literal["ok", "upstream", "internal"]
 
 def stream_key(kind: Kind) -> str:
     return f"events:{kind}"
+
+
+def stream_maxlen(kind: Kind) -> int:
+    return STREAM_MAXLEN.get(kind, EVENTS_MAXLEN)
 
 
 def day_key(at: datetime) -> str:
@@ -34,7 +42,12 @@ async def publish(redis: Any, events: Sequence[Event]) -> int:
     by_source = Counter(e.source for e in events)
     async with redis.pipeline(transaction=False) as pipe:
         for e in events:
-            pipe.xadd(stream_key(e.kind), e.to_fields(), maxlen=EVENTS_MAXLEN, approximate=True)
+            pipe.xadd(
+                stream_key(e.kind),
+                e.to_fields(),
+                maxlen=stream_maxlen(e.kind),
+                approximate=True,
+            )
         pipe.incrby("stats:events_total", len(events))
         for source, n in by_source.items():
             pipe.incrby(f"stats:events_total:{source}", n)
@@ -88,4 +101,6 @@ class FetchRecord:
 def median_lag_s(events: Sequence[Event]) -> float | None:
     if not events:
         return None
-    return statistics.median((e.received_at - e.observed_at).total_seconds() for e in events)
+    return statistics.median(
+        (e.received_at - e.observed_at).total_seconds() for e in events
+    )

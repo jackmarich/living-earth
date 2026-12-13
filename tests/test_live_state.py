@@ -243,7 +243,7 @@ def fire(key="N21|a", t=T, lon=10.01, lat=20.01, frp=5.0) -> Event:
 
 def test_fire_fields_and_cell_aggregation():
     assert FIELDS["fire"] == ["id", "lon", "lat", "frp", "n", "t", "t0"]
-    s = LiveState()
+    s = LiveState(clock=lambda: T.timestamp())
     s.apply(fire("a", lon=10.01, lat=20.01, frp=5.0))
     s.apply(fire("b", t=T + timedelta(minutes=1), lon=10.03, lat=20.03, frp=40.0))
     s.apply(fire("a", lon=10.01, lat=20.01, frp=5.0))  # same detection again
@@ -267,7 +267,7 @@ def test_fire_fields_and_cell_aggregation():
 
 
 def test_fire_cell_expires_24h_after_newest_detection():
-    s = LiveState()
+    s = LiveState(clock=lambda: T.timestamp())
     s.apply(fire("a", t=T))
     s.apply(fire("b", t=T + timedelta(hours=2), frp=1.0))
     s.apply(fire("c", t=T, lon=50.0, lat=50.0))
@@ -285,10 +285,37 @@ def test_fire_cell_expires_24h_after_newest_detection():
 
 
 def test_fire_cell_comes_back_after_removal():
-    s = LiveState()
+    s = LiveState(clock=lambda: T.timestamp())
     s.apply(fire("a", t=T))
     s.expire(T + timedelta(hours=25))
     s.drain_changes()
     s.apply(fire("b", t=T + timedelta(hours=25)))
     delta = s.drain_changes()["layers"]["fire"]
     assert delta["remove"] == [] and [r[0] for r in delta["upsert"]] == ["200:100"]
+
+
+def test_fire_older_than_24h_is_skipped_at_apply():
+    s = LiveState(clock=lambda: (T + timedelta(hours=24, seconds=1)).timestamp())
+    s.apply(fire("stale", t=T))
+    assert s.counts()["fire"] == 0 and s.drain_changes()["layers"] == {}
+    s.apply(fire("fresh", t=T + timedelta(seconds=2)))
+    assert s.counts()["fire"] == 1
+
+
+def test_fire_snapshot_size_30k_cells():
+    """About 30k cells a day were measured on 2026-12-13; budget 2.5 MB raw."""
+    from api.ws import _dumps
+
+    rnd = random.Random(2)
+    s = LiveState(clock=lambda: T.timestamp())
+    seen = 0
+    while s.counts()["fire"] < 30_000:
+        seen += 1
+        s.apply(
+            fire(
+                f"N21|{seen}", t=T - timedelta(seconds=rnd.random() * 86000),
+                lon=rnd.uniform(-180, 180), lat=rnd.uniform(-60, 70), frp=rnd.uniform(0.5, 900),
+            )
+        )  # fmt: skip
+    raw = _dumps(s.snapshot({"fire"})).encode()
+    assert len(raw) < 2_500_000

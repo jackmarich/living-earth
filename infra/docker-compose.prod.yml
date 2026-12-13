@@ -28,7 +28,8 @@ services:
     restart: unless-stopped
     logging: *logging
     # noeviction: when full, writes error out loudly instead of Redis silently
-    # dropping stream entries. Streams are already bounded by MAXLEN ~200k.
+    # dropping stream entries. Streams are bounded by MAXLEN
+    # (shared/streams.py: ~200k each; fire 50k, vessel 100k).
     command:
       - redis-server
       - --appendonly

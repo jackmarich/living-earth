@@ -18,7 +18,8 @@ SELECT create_hypertable('fire_detections', 'observed_at',
 CREATE UNIQUE INDEX fire_detections_key_idx ON fire_detections (key, observed_at);
 CREATE INDEX fire_detections_observed_idx ON fire_detections (observed_at DESC);
 CREATE INDEX fire_detections_geom_idx ON fire_detections USING gist (geom);
--- Detections arrive at most ~26 h late (24 h files), so chunks older than
+-- The "24 h" files actually span ~42 h of acquisitions (measured 2026-12-13),
+-- so a detection arrives at most ~42 h after it was made: chunks older than
 -- 2 days are final and can be compressed.
 ALTER TABLE fire_detections SET (
     timescaledb.compress,

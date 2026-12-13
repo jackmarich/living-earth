@@ -199,11 +199,14 @@ def test_status_is_cached_briefly(app):
 
 def test_stats_now_fires_without_db():
     from api.live_state import LiveState
+    from api.stats import FIRE_REGIONS_PATH, OTHER
+
+    FIRE_REGION_NAMES = [n for n, _ in load_regions(FIRE_REGIONS_PATH)] + [OTHER]
 
     live = LiveState()
     body = RightNow(live).compute()
     assert body["fires"] == {
-        "cells": 0, "detections_24h": 0, "by_region": {name: 0 for name, _ in load_regions()},
+        "cells": 0, "detections_24h": 0, "by_region": {name: 0 for name in FIRE_REGION_NAMES},
     }  # fmt: skip
     t = NOW - timedelta(hours=1)
     live.apply(Event(
@@ -211,4 +214,55 @@ def test_stats_now_fires_without_db():
         lon=2.35, lat=48.85, attrs={"frp": 3.0},
     ))  # fmt: skip
     rn = RightNow(live)
-    assert rn.compute()["fires"]["by_region"]["Europe"] == 1
+    by = rn.compute()["fires"]["by_region"]
+    assert by["Europe"] == 1 and sum(by.values()) == 1
+
+
+def test_fire_regions_cover_the_world():
+    from api.stats import FIRE_REGIONS_PATH, OTHER, assign_regions
+
+    regions = load_regions(FIRE_REGIONS_PATH)
+    names = [n for n, _ in regions]
+    assert names == [
+        "Middle East", "South Asia", "Russia & Central Asia", "East Asia", "Southeast Asia",
+        "Africa", "Europe", "Central America & Caribbean", "Australia & Oceania",
+        "North America", "South America",
+    ]  # fmt: skip
+    for _, geom in regions:
+        assert geom.is_valid
+    places = {
+        "Europe": [(2.35, 48.85), (-3.7, 40.4), (24.9, 60.2), (25.1, 35.3)],  # .. Crete
+        "Africa": [(3.4, 6.5), (36.8, -1.3), (31.2, 30.0), (10.2, 36.8), (47.5, -18.9)],
+        "Middle East": [(46.7, 24.7), (51.4, 35.7), (32.9, 39.9), (44.4, 33.3), (39.2, 21.5)],
+        "South Asia": [(77.2, 28.6), (67.0, 24.9), (90.4, 23.8), (69.2, 34.5)],
+        "Russia & Central Asia": [(37.6, 55.75), (82.9, 55.0), (69.3, 41.3), (135.1, 63.0)],
+        "East Asia": [(116.4, 39.9), (139.7, 35.7), (127.0, 37.5), (106.9, 47.9), (110.3, 20.0)],
+        "Southeast Asia": [(106.8, -6.2), (100.5, 13.75), (121.0, 14.6), (96.1, 16.8)],
+        "North America": [(-99.1, 19.4), (-74.0, 40.7), (-123.1, 49.3), (-80.2, 25.8), (-51.7, 64.2)],
+        "Central America & Caribbean": [(-82.4, 23.1), (-90.5, 14.6), (-79.5, 9.0), (-77.3, 25.0)],
+        "South America": [(-46.6, -23.5), (-74.1, 4.7), (-58.4, -34.6), (-66.9, 10.5)],
+        "Australia & Oceania": [(151.2, -33.9), (174.8, -36.8), (147.2, -9.4), (-155.3, 19.4)],
+    }  # fmt: skip
+    for region, pts in places.items():
+        got = assign_regions(regions, [p[0] for p in pts], [p[1] for p in pts])
+        assert got[region] == len(pts), (region, {k: v for k, v in got.items() if v})
+    # open ocean and Antarctica are "Other"
+    got = assign_regions(regions, [-30.0, 0.0, -140.0], [-40.0, -80.0, 45.0])
+    assert got[OTHER] == 3 and sum(got.values()) == 3
+
+
+def test_fire_fixture_cells_all_land_in_a_named_region():
+    from api.live_state import LiveState
+    from collectors.firms import parse_csv
+    from tests.test_firms import FIXTURE
+
+    live = LiveState(clock=lambda: 0.0)
+    for e in parse_csv(FIXTURE, NOW):
+        live.apply(e)
+    body = RightNow(live).compute()["fires"]
+    assert body["cells"] > 50
+    assert body["by_region"]["Other"] == 0
+    assert sum(body["by_region"].values()) == body["cells"]
+    assert (
+        body["by_region"]["Africa"] > 0 and body["by_region"]["Australia & Oceania"] > 0
+    )

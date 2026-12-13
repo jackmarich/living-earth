@@ -264,8 +264,8 @@ async def test_stats_now_fires(db_url):
     app = make_app(db_url)
     for f in [
         fire("a", 1, 2.351, 48.851, 5.0), fire("b", 1, 2.352, 48.852, 5.0),  # one cell, Europe
-        fire("c", 1, 179.0, 30.0, 1.0),  # North Pacific
-        fire("d", 1, -60.0, -10.0, 1.0),  # Amazon: in no region
+        fire("c", 1, 179.0, 30.0, 1.0),  # mid North Pacific: in no region
+        fire("d", 1, -60.0, -10.0, 1.0),  # Amazon
     ]:  # fmt: skip
         app.state.live.apply(f)
     with TestClient(app) as c:
@@ -273,4 +273,5 @@ async def test_stats_now_fires(db_url):
     assert body["fires"]["cells"] == 3
     assert body["fires"]["detections_24h"] == 4
     by = body["fires"]["by_region"]
-    assert by["Europe"] == 1 and by["North Pacific"] == 1 and sum(by.values()) == 2
+    assert by["Europe"] == 1 and by["South America"] == 1 and by["Other"] == 1
+    assert sum(by.values()) == 3

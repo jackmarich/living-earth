@@ -342,7 +342,7 @@ async def test_fire_table_is_a_hypertable_with_retention(conn):
             "WHERE hypertable_name = 'fire_detections'"
         )
     }
-    assert "policy_retention" in jobs
+    assert {"policy_retention", "policy_compression"} <= jobs
 
 
 async def test_store_fire_detections_ignores_duplicates(conn):

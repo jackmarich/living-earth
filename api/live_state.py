@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -79,7 +80,8 @@ _ROW = {"aircraft": _aircraft_row, "earthquake": _earthquake_row, "vessel": _ves
 
 
 class LiveState:
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self._clock = clock  # epoch seconds; fires older than FIRE_TTL_S are skipped
         self._rows: dict[str, dict[str, list[Any]]] = {k: {} for k in FIELDS}
         # Version = what "newer" means: observation time, or the revision time for quakes.
         self._version: dict[str, dict[str, float]] = {k: {} for k in FIELDS}
@@ -117,8 +119,11 @@ class LiveState:
         self._remove[kind].discard(eid)
 
     def _apply_fire(self, e: Event) -> None:
+        t = e.observed_at.timestamp()
+        if t < self._clock() - FIRE_TTL_S:
+            return  # would only be pruned at the next expire (the files span ~42 h)
         frp = _num(e.attrs.get("frp"), 2)
-        cid = self._fires.add(e.entity_id, e.observed_at.timestamp(), e.lon, e.lat, frp)
+        cid = self._fires.add(e.entity_id, t, e.lon, e.lat, frp)
         if cid is not None:
             self._set_fire_row(cid)
 

@@ -251,3 +251,21 @@ async def test_csv_error_is_upstream():
         _, fetch, _ = make_collector(c, fakeredis.aioredis.FakeRedis())
         with pytest.raises(UpstreamError):
             await fetch()
+
+
+@respx.mock
+async def test_failure_mid_backlog_falls_back_to_the_normal_interval():
+    _, r2 = routes()
+    async with httpx.AsyncClient() as c:
+        _, fetch, interval = make_collector(
+            c, fakeredis.aioredis.FakeRedis(), max_events=150
+        )
+        assert len(await fetch()) == 150
+        assert interval() < 120  # backlog
+        r2.respond(503)
+        with pytest.raises(UpstreamError):
+            await fetch()
+        # a failing FIRMS is not re-downloaded every minute (run_polling backs off from here)
+        assert interval() == FIRMS_INTERVAL_S
+        r2.respond(200, text=FIXTURE)
+        assert len(await fetch()) == 150  # the backlog resumes where it stopped
