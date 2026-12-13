@@ -110,7 +110,13 @@ def test_status_without_postgres_still_returns_redis_fields(app):
     assert res.status_code == 200
     b = res.json()
     assert b["events_total"] == 12
-    assert b["events_total_by_source"] == {"usgs": 5, "adsbfi": 0}
+    assert b["events_total_by_source"] == {
+        "usgs": 5,
+        "adsbfi": 0,
+        "openwaters": 0,
+        "firms": 0,
+        "gdacs": 0,
+    }
     assert b["db_size_bytes"] is None
     assert b["flight_coverage"] == {
         "tiles": 40,
@@ -154,7 +160,9 @@ def test_status_without_redis_degrades_redis_fields_to_null():
     assert res.status_code == 200
     b = res.json()
     assert b["events_total"] is None and b["events_today"] is None
-    assert b["events_total_by_source"] == {"usgs": None, "adsbfi": None}
+    assert b["events_total_by_source"] == dict.fromkeys(
+        ["usgs", "adsbfi", "openwaters", "firms", "gdacs"]
+    )
     assert b["flight_coverage"]["tiles"] is None
     assert all(f["last_ok_at"] is None for f in b["feeds"])
     assert isinstance(b["uptime_s"], int)

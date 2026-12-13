@@ -11,12 +11,16 @@ from typing import Any
 from shared.events import Event, Source, utcnow
 from shared.streams import FETCH_STREAM, FetchRecord, median_lag_s, publish
 
-__all__ = ["FetchRecord", "UpstreamError", "run_polling"]
+__all__ = ["Collector", "FetchRecord", "UpstreamError", "run_polling"]
 
 log = logging.getLogger(__name__)
 
 MAX_BACKOFF_S = 600.0
 FETCH_STREAM_MAXLEN = 10_000
+
+
+# A collector factory returns (source, fetch one poll, seconds between poll starts).
+Collector = tuple[Source, Callable[[], Awaitable[list[Event]]], Callable[[], float]]
 
 
 class UpstreamError(Exception):

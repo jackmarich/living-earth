@@ -8,7 +8,17 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 Kind = Literal["aircraft", "vessel", "earthquake", "fire", "storm"]
-Source = Literal["opensky", "adsbfi", "aisstream", "usgs", "firms", "nhc", "receiver"]
+Source = Literal[
+    "opensky",
+    "adsbfi",
+    "aisstream",
+    "openwaters",
+    "usgs",
+    "firms",
+    "gdacs",
+    "nhc",
+    "receiver",
+]
 
 
 def utcnow() -> datetime:

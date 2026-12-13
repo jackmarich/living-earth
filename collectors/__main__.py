@@ -7,22 +7,19 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 
 from collectors.adsbfi import REQUEST_SPACING_S, make_fetch
-from collectors.runtime import run_polling
+from collectors.openwaters import make_collector as make_openwaters
+from collectors.runtime import Collector, run_polling
 from collectors.usgs import USGS_INTERVAL_S, fetch_usgs
-from shared.events import Event, Source
 from shared.heartbeat import heartbeat_loop
 from shared.redis_client import connect
 
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
-
-
-Collector = tuple[Source, Callable[[], Awaitable[list[Event]]], Callable[[], float]]
 
 
 def _usgs(client: httpx.AsyncClient, redis: Any) -> Collector:
@@ -37,6 +34,7 @@ def _adsbfi(client: httpx.AsyncClient, redis: Any) -> Collector:
 REGISTRY: dict[str, Callable[[httpx.AsyncClient, Any], Collector]] = {
     "usgs": _usgs,
     "adsbfi": _adsbfi,
+    "openwaters": make_openwaters,
 }
 
 

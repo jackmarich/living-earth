@@ -14,7 +14,7 @@ from shared.streams import day_key
 
 log = logging.getLogger("api.status")
 
-SOURCES = ["usgs", "adsbfi"]
+SOURCES = ["usgs", "adsbfi", "openwaters", "firms", "gdacs"]
 COVERAGE_KEY = "health:adsbfi"
 
 # Time-bounded: `fetches` grows ~78k rows/day, never scan it whole.

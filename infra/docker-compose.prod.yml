@@ -84,7 +84,7 @@ services:
 
   collectors:
     <<: *python
-    command: ["python", "-m", "collectors", "usgs", "adsbfi"]
+    command: ["python", "-m", "collectors", "usgs", "adsbfi", "openwaters"]
     environment:
       <<: *pyenv
       HEARTBEAT_FILE: /tmp/heartbeat
