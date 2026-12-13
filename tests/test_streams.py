@@ -53,3 +53,13 @@ async def test_publish_writes_to_kind_stream(redis):
 
 async def test_publish_empty(redis):
     assert await publish(redis, []) == 0
+
+
+async def test_publish_counts_events_per_utc_day(redis):
+    from shared.streams import day_key
+
+    await publish(redis, [ev("aircraft", "adsbfi", "a"), ev("aircraft", "adsbfi", "b")])
+    key = day_key(datetime.now(UTC))
+    assert key == f"stats:events_day:{datetime.now(UTC):%Y-%m-%d}"
+    assert int(await redis.get(key)) == 2
+    assert 0 < await redis.ttl(key) <= 3 * 86400

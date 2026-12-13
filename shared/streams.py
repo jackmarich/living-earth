@@ -13,12 +13,18 @@ from shared.events import Event, Kind, Source, _text
 
 FETCH_STREAM = "fetches"
 EVENTS_MAXLEN = 200_000
+DAY_KEY_TTL_S = 3 * 86400  # today's counter, plus a little history, then gone
 
 Cause = Literal["ok", "upstream", "internal"]
 
 
 def stream_key(kind: Kind) -> str:
     return f"events:{kind}"
+
+
+def day_key(at: datetime) -> str:
+    """Counter of events published on one UTC day."""
+    return f"stats:events_day:{at.astimezone(UTC):%Y-%m-%d}"
 
 
 async def publish(redis: Any, events: Sequence[Event]) -> int:
@@ -32,6 +38,9 @@ async def publish(redis: Any, events: Sequence[Event]) -> int:
         pipe.incrby("stats:events_total", len(events))
         for source, n in by_source.items():
             pipe.incrby(f"stats:events_total:{source}", n)
+        today = day_key(datetime.now(UTC))
+        pipe.incrby(today, len(events))
+        pipe.expire(today, DAY_KEY_TTL_S)
         await pipe.execute()
     return len(events)
 
