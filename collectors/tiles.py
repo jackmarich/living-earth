@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from statistics import median
+
+from shared.events import utcnow
 
 RADIUS_NM = 250
 RADIUS_KM = 463.0
 EARTH_RADIUS_KM = 6371.0
 
 # Spacing shrink factors (1.0 would be the ideal flat-plane hex lattice).
-COLUMN_SLACK = 0.88
-ROW_SLACK = 0.88
+COLUMN_SLACK = 0.80
+ROW_SLACK = 0.92
 _KM_PER_DEG_LAT = math.pi * EARTH_RADIUS_KM / 180
 _RECENT_S = 600.0
 
@@ -73,25 +75,40 @@ def due_interval_s(count: int) -> float:
     return 1800.0
 
 
+# A never-fetched tile is treated as last fetched this long before startup, with
+# no aircraft: it becomes due about as fast as an empty tile, so tiles known to
+# be busy (restored from Redis) outrank it and refreshes interleave with the sweep.
+UNKNOWN_AGE_S = 1800.0
+# On a first-ever start, tiles nearest this latitude (busy northern mid-latitudes)
+# go first among equals.
+PRIORITY_LAT = 40.0
+
+
 class TileScheduler:
     """In-memory scheduler: always fetch the most overdue tile next."""
 
-    def __init__(self, tiles: list[Tile]) -> None:
+    def __init__(self, tiles: list[Tile], start: datetime | None = None) -> None:
         self._tiles = sorted(tiles, key=lambda t: t.id)
+        self._by_id = {t.id: t for t in self._tiles}
+        self._unknown_at = (start or utcnow()) - timedelta(seconds=UNKNOWN_AGE_S)
         self._fetched_at: dict[str, datetime] = {}
         self._counts: dict[str, int] = {}
 
     def next_tile(self, now: datetime) -> Tile:
-        best = self._tiles[0]
-        best_score = -math.inf
-        for tile in self._tiles:
-            fetched = self._fetched_at.get(tile.id)
-            if fetched is None:
-                return tile  # never fetched: first, lowest id wins
-            score = (now - fetched).total_seconds() / due_interval_s(self._counts[tile.id])
-            if score > best_score:  # strict: ties keep the lower id
-                best, best_score = tile, score
-        return best
+        def key(tile: Tile) -> tuple[float, float, str]:
+            fetched = self._fetched_at.get(tile.id, self._unknown_at)
+            count = self._counts.get(tile.id, 0)
+            score = (now - fetched).total_seconds() / due_interval_s(count)
+            return (-score, abs(tile.lat - PRIORITY_LAT), tile.id)
+
+        return min(self._tiles, key=key)
+
+    def restore(self, tile_id: str, fetched_at: datetime, count: int) -> bool:
+        """Load saved state for one tile; False if the tile is not in this grid."""
+        if tile_id not in self._by_id:
+            return False
+        self.record(tile_id, fetched_at, count)
+        return True
 
     def record(self, tile_id: str, now: datetime, count: int) -> None:
         self._fetched_at[tile_id] = now

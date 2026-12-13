@@ -143,7 +143,7 @@ async def test_fetch_html_is_upstream():
 
 
 @respx.mock
-@pytest.mark.parametrize("body", [{}, {"ac": None}, {"ac": [1]}, {"ac": [{"lat": 1, "lon": 2}]}, []])
+@pytest.mark.parametrize("body", [{}, {"ac": None}, {"ac": [1]}, []])
 async def test_fetch_malformed_is_upstream(body):
     respx.get(TILE_URL).respond(200, json=body)
     async with httpx.AsyncClient() as c:
@@ -189,6 +189,9 @@ async def test_redis_error_does_not_fail_fetch():
     respx.get(url__regex=r"https://opendata\.adsb\.fi/api/v3/.*").respond(200, json=DOC)
 
     class Broken:
+        async def hgetall(self, *a, **k):
+            raise ConnectionError("redis down")
+
         async def hset(self, *a, **k):
             raise ConnectionError("redis down")
 
@@ -206,3 +209,65 @@ async def test_failed_tile_is_not_retried_immediately():
                 await fetch()
     urls = {str(call.request.url) for call in route.calls}
     assert len(urls) == 2
+
+
+def _doc(*acs):
+    return {"now": 1797138202002, "ac": list(acs)}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"lat": 1, "lon": 2},
+        {"hex": None, "lat": 1, "lon": 2},
+        {"hex": 12345, "lat": 1, "lon": 2},
+        {"hex": "", "lat": 1, "lon": 2},
+        {"hex": "bad", "lat": 91, "lon": 2},
+        {"hex": "bad", "lat": -90.5, "lon": 2},
+        {"hex": "bad", "lat": 1, "lon": 180.5},
+        {"hex": "bad", "lat": 1, "lon": -181},
+    ],
+)
+def test_parse_skips_bad_entry_keeps_rest(bad):
+    events = parse_adsbfi(_doc(bad, {"hex": "GOOD", "lat": 1, "lon": 2}), NOW)
+    assert [e.entity_id for e in events] == ["good"]
+
+
+def test_parse_keeps_boundary_coordinates():
+    events = parse_adsbfi(_doc({"hex": "a", "lat": 90, "lon": -180}, {"hex": "b", "lat": -90, "lon": 180}), NOW)
+    assert len(events) == 2
+
+
+@respx.mock
+async def test_fetch_survives_bad_entry():
+    respx.get(TILE_URL).respond(200, json=_doc({"lat": 1, "lon": 2}, {"hex": "ok", "lat": 1, "lon": 2}))
+    async with httpx.AsyncClient() as c:
+        assert [e.entity_id for e in await fetch_tile(c, TILE)] == ["ok"]
+
+
+@respx.mock
+async def test_collector_persists_and_restores_tile_state():
+    respx.get(url__regex=r"https://opendata\.adsb\.fi/api/v3/.*").respond(200, json=DOC)
+    redis = fakeredis.aioredis.FakeRedis()
+    async with httpx.AsyncClient() as c:
+        await make_fetch(c, redis)()
+        saved = await redis.hgetall("tiles:adsbfi")
+        assert len(saved) == 1
+        (tile_id, value), = saved.items()
+        assert value.decode().split(",")[1] == str(len(DOC["ac"]) - 1)
+        # a fresh process: the known-busy tile is due (score >> unknown tiles), so it is refetched first
+        fetch2 = make_fetch(c, redis)
+        await redis.hset("tiles:adsbfi", tile_id, f"{datetime.now(UTC).timestamp() - 600:.0f},80")
+        await fetch2()
+    urls = [str(call.request.url) for call in respx.calls]
+    assert len(urls) == 2
+    assert urls[0] == urls[1]
+
+
+@respx.mock
+async def test_collector_ignores_corrupt_saved_state():
+    respx.get(url__regex=r"https://opendata\.adsb\.fi/api/v3/.*").respond(200, json=DOC)
+    redis = fakeredis.aioredis.FakeRedis()
+    await redis.hset("tiles:adsbfi", mapping={"r00c00": "garbage", "nope": "1,2", "r00c01": "x,y"})
+    async with httpx.AsyncClient() as c:
+        assert len(await make_fetch(c, redis)()) == len(DOC["ac"]) - 1

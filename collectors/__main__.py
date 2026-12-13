@@ -57,7 +57,7 @@ async def run(names: list[str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    names = sys.argv[1:] if argv is None else argv
+    names = list(dict.fromkeys(sys.argv[1:] if argv is None else argv))  # repeats would double the request rate
     unknown = [n for n in names if n not in REGISTRY]
     if not names or unknown:
         what = f"unknown collector(s): {', '.join(unknown)}" if unknown else "no collector named"

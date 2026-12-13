@@ -43,8 +43,11 @@ def parse_adsbfi(doc: dict[str, Any], received_at: datetime) -> list[Event]:
     response_time = datetime.fromtimestamp(now_ms / 1000, UTC) if now_ms is not None else received_at
     events: list[Event] = []
     for ac in doc["ac"]:
+        hex_ = ac.get("hex")
         lat, lon = _num(ac.get("lat")), _num(ac.get("lon"))
-        if lat is None or lon is None:
+        if not isinstance(hex_, str) or not hex_:
+            continue  # one bad aircraft must not cost the whole tile
+        if lat is None or lon is None or not -90 <= lat <= 90 or not -180 <= lon <= 180:
             continue
         seen_pos = _num(ac.get("seen_pos"))
         observed_at = response_time - timedelta(seconds=seen_pos) if seen_pos is not None else response_time
@@ -68,7 +71,7 @@ def parse_adsbfi(doc: dict[str, Any], received_at: datetime) -> list[Event]:
             Event(
                 source="adsbfi",
                 kind="aircraft",
-                entity_id=ac["hex"].lower(),
+                entity_id=hex_.lower(),
                 observed_at=observed_at,
                 received_at=received_at,
                 lon=lon,
@@ -124,12 +127,39 @@ async def fetch_tile(client: httpx.AsyncClient, tile: Tile) -> list[Event]:
         raise UpstreamError(f"adsb.fi bad response: {type(exc).__name__}") from exc
 
 
+TILE_STATE_KEY = "tiles:adsbfi"
+HEALTH_KEY = "health:adsbfi"
+
+
+async def _restore_scheduler(scheduler: TileScheduler, redis: Any) -> None:
+    """Load per-tile state saved by a previous run (best effort)."""
+    try:
+        saved = await redis.hgetall(TILE_STATE_KEY)
+    except Exception:
+        log.exception("adsbfi could not restore tile state")
+        return
+    for raw_id, raw_val in saved.items():
+        try:
+            tile_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
+            val = raw_val.decode() if isinstance(raw_val, bytes) else raw_val
+            epoch, count = val.split(",")
+            scheduler.restore(tile_id, datetime.fromtimestamp(float(epoch), UTC), int(count))
+        except (ValueError, OverflowError, OSError, AttributeError):
+            continue  # skip a corrupt entry
+
+
 def make_fetch(client: httpx.AsyncClient, redis: Any) -> Callable[[], Awaitable[list[Event]]]:
-    """One poll = one tile: the most overdue one. Coverage goes to `health:adsbfi`."""
+    """One poll = one tile: the most overdue one. Coverage goes to `health:adsbfi`,
+    per-tile state to `tiles:adsbfi` so a restart doesn't begin a blind sweep."""
     scheduler = TileScheduler(make_tiles())
     seen = LatestSeen()
+    restored = False
 
     async def fetch() -> list[Event]:
+        nonlocal restored
+        if not restored:
+            restored = True
+            await _restore_scheduler(scheduler, redis)
         tile = scheduler.next_tile(utcnow())
         try:
             events = await fetch_tile(client, tile)
@@ -139,10 +169,11 @@ def make_fetch(client: httpx.AsyncClient, redis: Any) -> Callable[[], Awaitable[
         now = utcnow()
         scheduler.record(tile.id, now, len(events))
         try:
+            await redis.hset(TILE_STATE_KEY, tile.id, f"{now.timestamp():.0f},{len(events)}")
             cov = scheduler.coverage(now)
-            await redis.hset("health:adsbfi", mapping={k: str(v) for k, v in cov.items()})
+            await redis.hset(HEALTH_KEY, mapping={k: str(v) for k, v in cov.items()})
         except Exception:
-            log.exception("adsbfi could not write coverage")
+            log.exception("adsbfi could not write tile state")
         return [e for e in events if seen.is_newer(e)]
 
     return fetch

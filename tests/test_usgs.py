@@ -75,3 +75,16 @@ def test_main_rejects_unknown_collector(capsys):
 
     assert main(["nope"]) == 2
     assert "unknown collector" in capsys.readouterr().err
+
+
+def test_main_runs_each_name_once(monkeypatch):
+    import collectors.__main__ as m
+
+    seen = []
+
+    async def fake_run(names):
+        seen.append(names)
+
+    monkeypatch.setattr(m, "run", fake_run)
+    assert m.main(["adsbfi", "usgs", "adsbfi"]) == 0
+    assert seen == [["adsbfi", "usgs"]]
