@@ -1,0 +1,317 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LiveClient, type LiveChange, type SocketLike, type VisibilitySource } from './LiveClient'
+import { FIELDS } from './protocol'
+
+class FakeSocket implements SocketLike {
+  static all: FakeSocket[] = []
+  readyState = 0
+  sent: unknown[] = []
+  closedWith: number | undefined
+  onopen: SocketLike['onopen'] = null
+  onmessage: SocketLike['onmessage'] = null
+  onclose: SocketLike['onclose'] = null
+  onerror: SocketLike['onerror'] = null
+  url: string
+  constructor(url: string) {
+    this.url = url
+    FakeSocket.all.push(this)
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data))
+  }
+  close(code?: number) {
+    this.closedWith = code
+    this.readyState = 3
+  }
+  // test helpers
+  open() {
+    this.readyState = 1
+    this.onopen?.()
+  }
+  recv(msg: unknown) {
+    this.onmessage?.({ data: JSON.stringify(msg) })
+  }
+  serverClose() {
+    this.readyState = 3
+    this.onclose?.()
+  }
+}
+
+class FakeVisibility implements VisibilitySource {
+  isHidden = false
+  cbs = new Set<() => void>()
+  hidden() {
+    return this.isHidden
+  }
+  onChange(cb: () => void) {
+    this.cbs.add(cb)
+    return () => this.cbs.delete(cb)
+  }
+  set(hidden: boolean) {
+    this.isHidden = hidden
+    this.cbs.forEach((cb) => cb())
+  }
+}
+
+const AC = FIELDS.aircraft
+const ac = (id: string, lon: number, lat: number, extra: Partial<Record<string, unknown>> = {}) =>
+  AC.map((f) => {
+    const v: Record<string, unknown> = {
+      id, lon, lat, alt_m: 10000, speed_ms: 200, heading_deg: 90, t: 1000,
+      callsign: 'ABC1', on_ground: false, ...extra,
+    }
+    return v[f] ?? null
+  }) as (string | number | boolean | null)[]
+
+const snapshot = (rows: unknown[], server_time = 1000) => ({
+  t: 'snapshot', server_time, layers: { aircraft: { fields: [...AC], rows } },
+})
+const delta = (upsert: unknown[], remove: string[] = [], server_time = 1002) => ({
+  t: 'delta', server_time, layers: { aircraft: { upsert, remove } },
+})
+
+let vis: FakeVisibility
+function make(kinds: ('aircraft' | 'earthquake')[] = ['aircraft']) {
+  const client = new LiveClient({
+    kinds,
+    url: 'ws://test/ws',
+    createSocket: (u) => new FakeSocket(u),
+    visibility: vis,
+  })
+  client.start()
+  const ws = () => FakeSocket.all[FakeSocket.all.length - 1]
+  return { client, ws }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(1_000_000))
+  FakeSocket.all = []
+  vis = new FakeVisibility()
+})
+afterEach(() => vi.useRealTimers())
+
+describe('LiveClient', () => {
+  it('sends layers on open, applies snapshot then delta upsert and remove', () => {
+    const { client, ws } = make()
+    ws().open()
+    expect(ws().sent).toEqual([{ t: 'layers', kinds: ['aircraft'] }])
+
+    const calls: LiveChange[][] = []
+    client.subscribe((c) => calls.push(c))
+    ws().recv(snapshot([ac('a', 10, 20), ac('b', 30, 40)]))
+    const s = client.layers.aircraft
+    expect(s.count).toBe(2)
+    expect(client.view.state).toBe('live')
+    const slotA = s.slotOf('a')!
+    const slotB = s.slotOf('b')!
+    expect(s.num.lon[slotA]).toBe(10)
+    expect(s.str.callsign[slotA]).toBe('ABC1')
+
+    // upsert a (moved), add c, remove b — one notification
+    calls.length = 0
+    ws().recv(delta([ac('a', 11, 21), ac('c', 50, 60)], ['b']))
+    expect(calls).toHaveLength(1)
+    expect(s.slotOf('a')).toBe(slotA) // stable slot
+    expect(s.num.lon[slotA]).toBe(11)
+    expect(s.has('b')).toBe(false)
+    expect(s.has('c')).toBe(true)
+    expect(s.count).toBe(2)
+
+    const ch = calls[0][0]
+    const i = ch.upserted.indexOf(slotA)
+    expect(ch.prev[i]).toMatchObject({ id: 'a', lon: 10, lat: 20, speed_ms: 200, t: 1000 })
+    expect(ch.prev[ch.upserted.indexOf(s.slotOf('c')!)]).toBeNull()
+    // b's slot was recycled by c in the same message: reported as an upsert, not a removal
+    expect(s.slotOf('c')).toBe(slotB)
+    expect(ch.removed).toEqual([])
+
+    calls.length = 0
+    ws().recv(delta([], ['c']))
+    expect(calls[0][0].removed).toEqual([slotB])
+    expect(s.alive[slotB]).toBe(0)
+    expect(Number.isNaN(s.num.lon[slotB])).toBe(true)
+  })
+
+  it('maps nulls and booleans and recycles freed slots', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([ac('g', 1, 2, { speed_ms: null, heading_deg: null, on_ground: true, callsign: null })]))
+    const s = client.layers.aircraft
+    expect(s.read(s.slotOf('g')!)).toMatchObject({
+      speed_ms: null, heading_deg: null, on_ground: true, callsign: null,
+    })
+    const slot = s.slotOf('g')!
+    ws().recv(delta([], ['g']))
+    ws().recv(delta([ac('h', 3, 4)]))
+    expect(s.slotOf('h')).toBe(slot)
+    expect(s.length).toBe(1)
+  })
+
+  it('grows past the initial capacity without losing data', () => {
+    const { client, ws } = make()
+    ws().open()
+    const rows = Array.from({ length: 3000 }, (_, i) => ac(`p${i}`, i / 100, 0))
+    ws().recv(snapshot(rows))
+    const s = client.layers.aircraft
+    expect(s.count).toBe(3000)
+    expect(s.num.lon[s.slotOf('p2999')!]).toBeCloseTo(29.99)
+    expect(s.num.lon[s.slotOf('p5')!]).toBeCloseTo(0.05)
+  })
+
+  it('replaces state on snapshot (does not merge) and keeps slots of known ids', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([ac('a', 1, 1), ac('b', 2, 2)]))
+    const s = client.layers.aircraft
+    const slotA = s.slotOf('a')!
+    ws().recv(snapshot([ac('a', 5, 5), ac('c', 3, 3)]))
+    expect(s.has('b')).toBe(false)
+    expect(s.count).toBe(2)
+    expect(s.slotOf('a')).toBe(slotA)
+    expect(s.num.lon[slotA]).toBe(5)
+  })
+
+  it('tracks server clock offset so serverNow ignores a skewed local clock', () => {
+    const { client, ws } = make()
+    ws().open()
+    // local clock reads 1000 s; the server says it is 1500 s
+    ws().recv(snapshot([], 1500))
+    expect(client.serverOffsetMs).toBeCloseTo(500_000)
+    expect(client.serverNow()).toBeCloseTo(1500)
+    vi.advanceTimersByTime(2000)
+    ws().recv({ t: 'ping', server_time: 1502 })
+    expect(client.serverNow()).toBeCloseTo(1502, 0)
+  })
+
+  it('resyncs_after_hidden_over_30s: sends resync and replaces state', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([ac('stale', 1, 1)]))
+    vis.set(true)
+    // keep the connection alive while hidden so the silence rule is not what fires
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(8000)
+      ws().recv({ t: 'ping', server_time: 1000 })
+    }
+    vis.set(false)
+    expect(ws().sent.at(-1)).toEqual({ t: 'resync' })
+    ws().recv(snapshot([ac('fresh', 2, 2)]))
+    const s = client.layers.aircraft
+    expect(s.has('stale')).toBe(false)
+    expect(s.has('fresh')).toBe(true)
+    expect(FakeSocket.all).toHaveLength(1) // resync, not reconnect
+  })
+
+  it('does not resync after a short hide', () => {
+    const { ws } = make()
+    ws().open()
+    ws().recv(snapshot([]))
+    vis.set(true)
+    vi.advanceTimersByTime(10_000)
+    ws().recv({ t: 'ping', server_time: 1000 })
+    vis.set(false)
+    expect(ws().sent.filter((m) => (m as { t: string }).t === 'resync')).toHaveLength(0)
+  })
+
+  it('reconnects_on_45s_silence with a fresh layers message', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    vi.advanceTimersByTime(44_000)
+    expect(FakeSocket.all).toHaveLength(1)
+    vi.advanceTimersByTime(6000) // watchdog ticks every 5 s
+    expect(client.view.state).toBe('reconnecting')
+    expect(FakeSocket.all[0].closedWith).toBe(1000)
+    vi.advanceTimersByTime(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+    ws().open()
+    expect(ws().sent).toEqual([{ t: 'layers', kinds: ['aircraft'] }])
+    ws().recv(snapshot([ac('z', 9, 9)]))
+    expect(client.view.state).toBe('live')
+    expect(client.layers.aircraft.has('a')).toBe(false)
+  })
+
+  it('pings count as liveness', () => {
+    const { ws } = make()
+    ws().open()
+    ws().recv(snapshot([]))
+    for (let i = 0; i < 6; i++) {
+      vi.advanceTimersByTime(15_000)
+      ws().recv({ t: 'ping', server_time: 1000 })
+    }
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('reconnects when a hidden tab wakes to a dead socket', () => {
+    const { ws } = make()
+    ws().open()
+    ws().recv(snapshot([]))
+    vis.set(true)
+    vi.setSystemTime(new Date(1_000_000 + 10 * 60_000)) // background timers never ran
+    vis.set(false)
+    expect(FakeSocket.all[0].closedWith).toBe(1000)
+    vi.advanceTimersByTime(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('reconnect_backoff_caps_at_30s', () => {
+    const { client } = make()
+    const delays: number[] = []
+    let last = FakeSocket.all.length
+    for (let i = 0; i < 8; i++) {
+      FakeSocket.all[FakeSocket.all.length - 1].serverClose() // never opens
+      expect(client.view.state).toBe('reconnecting')
+      const t0 = Date.now()
+      while (FakeSocket.all.length === last) vi.advanceTimersByTime(500)
+      delays.push(Date.now() - t0)
+      last = FakeSocket.all.length
+    }
+    expect(delays).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000])
+  })
+
+  it('backoff resets after a message and a 1013 close reconnects with a fresh snapshot', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    ws().serverClose() // e.g. 1013 slow client
+    vi.advanceTimersByTime(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+    ws().open()
+    ws().recv(snapshot([ac('b', 2, 2)]))
+    ws().serverClose()
+    vi.advanceTimersByTime(1000) // back to 1 s, not 2 s
+    expect(FakeSocket.all).toHaveLength(3)
+    expect(client.layers.aircraft.has('a')).toBe(false)
+  })
+
+  it('setKinds sends layers when connected and a snapshot without a kind clears it', () => {
+    const { client, ws } = make(['aircraft', 'earthquake'])
+    ws().open()
+    expect(ws().sent[0]).toEqual({ t: 'layers', kinds: ['aircraft', 'earthquake'] })
+    ws().recv({
+      t: 'snapshot', server_time: 1000,
+      layers: {
+        aircraft: { fields: [...AC], rows: [ac('a', 1, 1)] },
+        earthquake: { fields: [...FIELDS.earthquake], rows: [['q1', 5, 6, 4.5, 10, 999, 'Somewhere']] },
+      },
+    })
+    expect(client.layers.earthquake.read(0)).toMatchObject({ id: 'q1', mag: 4.5, place: 'Somewhere' })
+    client.setKinds(['aircraft'])
+    expect(ws().sent.at(-1)).toEqual({ t: 'layers', kinds: ['aircraft'] })
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    expect(client.layers.earthquake.count).toBe(0)
+  })
+
+  it('ignores garbage messages and stop() halts reconnects', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().onmessage?.({ data: 'not json' })
+    ws().recv({ t: 'mystery' })
+    ws().recv(snapshot([[123, 1, 2]]))
+    expect(client.layers.aircraft.count).toBe(0)
+    client.stop()
+    vi.advanceTimersByTime(120_000)
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+})
