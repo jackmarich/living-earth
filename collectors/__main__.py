@@ -11,13 +11,13 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
-import redis.asyncio as aioredis
 
 from collectors.adsbfi import REQUEST_SPACING_S, make_fetch
 from collectors.runtime import run_polling
 from collectors.usgs import USGS_INTERVAL_S, fetch_usgs
 from shared.events import Event, Source
 from shared.heartbeat import heartbeat_loop
+from shared.redis_client import connect
 
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 
@@ -45,7 +45,7 @@ async def run(names: list[str]) -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    redis = aioredis.from_url(os.environ.get("REDIS_URL", DEFAULT_REDIS_URL))
+    redis = connect(os.environ.get("REDIS_URL", DEFAULT_REDIS_URL))
     try:
         async with httpx.AsyncClient() as client:
             tasks = []

@@ -12,11 +12,11 @@ from datetime import datetime
 from typing import Any
 
 import asyncpg
-import redis.asyncio as aioredis
 from redis.exceptions import ResponseError
 
 from shared.events import Event
 from shared.heartbeat import beat
+from shared.redis_client import connect
 from shared.streams import FETCH_STREAM, FetchRecord, stream_key
 from writer.migrate import migrate
 from writer.store import store_events, store_fetches
@@ -198,7 +198,7 @@ async def main() -> None:
     redis_url = os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
 
     pool = await asyncpg.create_pool(database_url, min_size=1, max_size=4)
-    redis = aioredis.from_url(redis_url)
+    redis = connect(redis_url)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
