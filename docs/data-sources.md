@@ -123,7 +123,9 @@ missing lat/lon. See "adsb.fi response contract" for what was actually observed.
 
 No public whole-world endpoint exists, so the collector tiles the world.
 - Tile lat -60 to 75 with 250 NM (463 km) circles overlapping enough to cover
-  everything: about 500-1,200 tiles.
+  everything: about 850-1,200 tiles (a hex grid of 463 km circles covers at
+  most ~557,000 km^2 each, and the band is ~467 million km^2). A full first
+  sweep at 1.1 s/tile takes ~16-22 minutes.
 - Send one request per 1.1 s (stays under the 1 req/s limit), busiest tiles
   first. Refresh cadence by last observed count: >=50 planes every 2 min,
   10-49 every 5 min, 1-9 every 10 min, 0 every 30 min.
