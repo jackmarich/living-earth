@@ -51,7 +51,10 @@ def test_parse_units():
 def test_parse_baro_altitude_fallback():
     ac = raw("4078b8")
     assert "alt_geom" not in ac
-    assert abs(by_id(parse_adsbfi(DOC, NOW))["4078b8"].alt_m - ac["alt_baro"] * 0.3048) < 0.5
+    assert (
+        abs(by_id(parse_adsbfi(DOC, NOW))["4078b8"].alt_m - ac["alt_baro"] * 0.3048)
+        < 0.5
+    )
 
 
 def test_parse_ground():
@@ -82,7 +85,9 @@ def test_parse_missing_motion_is_none():
 def test_parse_observed_at_uses_seen_pos():
     ac = raw("34760b")
     e = by_id(parse_adsbfi(DOC, NOW))["34760b"]
-    expected = datetime.fromtimestamp(DOC["now"] / 1000, UTC) - timedelta(seconds=ac["seen_pos"])
+    expected = datetime.fromtimestamp(DOC["now"] / 1000, UTC) - timedelta(
+        seconds=ac["seen_pos"]
+    )
     assert e.observed_at == expected
     assert e.observed_at.year == 2026  # `now` is milliseconds
 
@@ -99,8 +104,12 @@ def test_latest_seen_drops_duplicate():
     e = parse_adsbfi(DOC, NOW)[0]
     assert seen.is_newer(e) is True
     assert seen.is_newer(e) is False
-    older = type(e)(**{**e.__dict__, "observed_at": e.observed_at - timedelta(seconds=5)})
-    newer = type(e)(**{**e.__dict__, "observed_at": e.observed_at + timedelta(seconds=5)})
+    older = type(e)(
+        **{**e.__dict__, "observed_at": e.observed_at - timedelta(seconds=5)}
+    )
+    newer = type(e)(
+        **{**e.__dict__, "observed_at": e.observed_at + timedelta(seconds=5)}
+    )
     assert seen.is_newer(older) is False
     assert seen.is_newer(newer) is True
 
@@ -123,7 +132,10 @@ async def test_fetch_ok_sends_user_agent():
     async with httpx.AsyncClient() as c:
         events = await fetch_tile(c, TILE)
     assert len(events) == len(DOC["ac"]) - 1
-    assert route.calls.last.request.headers["user-agent"] == "living-earth/0.1 (portfolio project)"
+    assert (
+        route.calls.last.request.headers["user-agent"]
+        == "living-earth/0.1 (portfolio project)"
+    )
 
 
 @respx.mock
@@ -136,7 +148,9 @@ async def test_fetch_429_is_upstream():
 
 @respx.mock
 async def test_fetch_html_is_upstream():
-    respx.get(TILE_URL).respond(200, text="<html>nope</html>", headers={"content-type": "text/html"})
+    respx.get(TILE_URL).respond(
+        200, text="<html>nope</html>", headers={"content-type": "text/html"}
+    )
     async with httpx.AsyncClient() as c:
         with pytest.raises(UpstreamError):
             await fetch_tile(c, TILE)
@@ -154,8 +168,14 @@ async def test_fetch_malformed_is_upstream(body):
 @respx.mock
 @pytest.mark.parametrize("seen_pos", ["1e300", "-1e300"])
 async def test_fetch_overflow_is_upstream(seen_pos):
-    body = '{"now": 1797138202002, "ac": [{"hex": "a", "lat": 1, "lon": 2, "seen_pos": ' + seen_pos + "}]}"
-    respx.get(TILE_URL).respond(200, content=body, headers={"content-type": "application/json"})
+    body = (
+        '{"now": 1797138202002, "ac": [{"hex": "a", "lat": 1, "lon": 2, "seen_pos": '
+        + seen_pos
+        + "}]}"
+    )
+    respx.get(TILE_URL).respond(
+        200, content=body, headers={"content-type": "application/json"}
+    )
     async with httpx.AsyncClient() as c:
         with pytest.raises(UpstreamError):
             await fetch_tile(c, TILE)
@@ -179,7 +199,10 @@ async def test_collector_fetch_dedups_and_writes_coverage():
         second = await fetch()  # different tile, same aircraft: all duplicates
     assert len(first) == len(DOC["ac"]) - 1
     assert second == []
-    health = {k.decode(): v.decode() for k, v in (await redis.hgetall("health:adsbfi")).items()}
+    health = {
+        k.decode(): v.decode()
+        for k, v in (await redis.hgetall("health:adsbfi")).items()
+    }
     assert int(health["tiles"]) > 500
     assert health["fetched_last_10min"] == "2"
 
@@ -234,13 +257,20 @@ def test_parse_skips_bad_entry_keeps_rest(bad):
 
 
 def test_parse_keeps_boundary_coordinates():
-    events = parse_adsbfi(_doc({"hex": "a", "lat": 90, "lon": -180}, {"hex": "b", "lat": -90, "lon": 180}), NOW)
+    events = parse_adsbfi(
+        _doc(
+            {"hex": "a", "lat": 90, "lon": -180}, {"hex": "b", "lat": -90, "lon": 180}
+        ),
+        NOW,
+    )
     assert len(events) == 2
 
 
 @respx.mock
 async def test_fetch_survives_bad_entry():
-    respx.get(TILE_URL).respond(200, json=_doc({"lat": 1, "lon": 2}, {"hex": "ok", "lat": 1, "lon": 2}))
+    respx.get(TILE_URL).respond(
+        200, json=_doc({"lat": 1, "lon": 2}, {"hex": "ok", "lat": 1, "lon": 2})
+    )
     async with httpx.AsyncClient() as c:
         assert [e.entity_id for e in await fetch_tile(c, TILE)] == ["ok"]
 
@@ -253,11 +283,13 @@ async def test_collector_persists_and_restores_tile_state():
         await make_fetch(c, redis)()
         saved = await redis.hgetall("tiles:adsbfi")
         assert len(saved) == 1
-        (tile_id, value), = saved.items()
+        ((tile_id, value),) = saved.items()
         assert value.decode().split(",")[1] == str(len(DOC["ac"]) - 1)
         # a fresh process: the known-busy tile is due (score >> unknown tiles), so it is refetched first
         fetch2 = make_fetch(c, redis)
-        await redis.hset("tiles:adsbfi", tile_id, f"{datetime.now(UTC).timestamp() - 600:.0f},80")
+        await redis.hset(
+            "tiles:adsbfi", tile_id, f"{datetime.now(UTC).timestamp() - 600:.0f},80"
+        )
         await fetch2()
     urls = [str(call.request.url) for call in respx.calls]
     assert len(urls) == 2
@@ -268,6 +300,8 @@ async def test_collector_persists_and_restores_tile_state():
 async def test_collector_ignores_corrupt_saved_state():
     respx.get(url__regex=r"https://opendata\.adsb\.fi/api/v3/.*").respond(200, json=DOC)
     redis = fakeredis.aioredis.FakeRedis()
-    await redis.hset("tiles:adsbfi", mapping={"r00c00": "garbage", "nope": "1,2", "r00c01": "x,y"})
+    await redis.hset(
+        "tiles:adsbfi", mapping={"r00c00": "garbage", "nope": "1,2", "r00c01": "x,y"}
+    )
     async with httpx.AsyncClient() as c:
         assert len(await make_fetch(c, redis)()) == len(DOC["ac"]) - 1

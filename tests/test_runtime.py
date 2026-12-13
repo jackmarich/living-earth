@@ -20,8 +20,13 @@ def events(n, lag=5):
     now = datetime(2026, 1, 1, tzinfo=UTC)
     return [
         Event(
-            source="usgs", kind="earthquake", entity_id=str(i),
-            observed_at=now - timedelta(seconds=lag), received_at=now, lon=0.0, lat=0.0,
+            source="usgs",
+            kind="earthquake",
+            entity_id=str(i),
+            observed_at=now - timedelta(seconds=lag),
+            received_at=now,
+            lon=0.0,
+            lat=0.0,
         )
         for i in range(n)
     ]
@@ -49,7 +54,11 @@ async def run(redis, results, *, interval=60.0, sleep=None, source="usgs"):
 
     await asyncio.wait_for(
         run_polling(
-            source=source, fetch=fetch, interval=lambda: interval, redis=redis, stop=stop,
+            source=source,
+            fetch=fetch,
+            interval=lambda: interval,
+            redis=redis,
+            stop=stop,
             sleep=sleep or fake_sleep,
         ),
         timeout=5,
@@ -95,7 +104,9 @@ async def test_success_resets_backoff_and_sleeps_interval(redis):
 
 async def test_health_hash_updated(redis):
     await run(redis, [events(2), UpstreamError("boom")])
-    h = {k.decode(): v.decode() for k, v in (await redis.hgetall("health:usgs")).items()}
+    h = {
+        k.decode(): v.decode() for k, v in (await redis.hgetall("health:usgs")).items()
+    }
     assert h["last_ok_at"]
     assert h["last_error_at"] and h["last_error"] == "boom"
     assert h["last_n_events"] == "2"
@@ -109,14 +120,23 @@ async def test_stop_interrupts_wait(redis):
         return events(1)
 
     await asyncio.wait_for(
-        run_polling(source="usgs", fetch=fetch, interval=lambda: 3600, redis=redis, stop=stop),
+        run_polling(
+            source="usgs", fetch=fetch, interval=lambda: 3600, redis=redis, stop=stop
+        ),
         timeout=2,
     )
 
 
 def test_fetch_record_roundtrip():
-    r = FetchRecord("usgs", datetime(2026, 1, 1, tzinfo=UTC), False, "upstream", "d", 0, 12, None)
-    assert FetchRecord.from_fields({k.encode(): v.encode() for k, v in r.to_fields().items()}) == r
+    r = FetchRecord(
+        "usgs", datetime(2026, 1, 1, tzinfo=UTC), False, "upstream", "d", 0, 12, None
+    )
+    assert (
+        FetchRecord.from_fields(
+            {k.encode(): v.encode() for k, v in r.to_fields().items()}
+        )
+        == r
+    )
 
 
 async def test_backoff_survives_very_long_outage(redis):

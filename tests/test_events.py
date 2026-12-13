@@ -28,9 +28,16 @@ def test_roundtrip_full():
 
 def test_roundtrip_none_motion():
     e = Event(
-        source="usgs", kind="earthquake", entity_id="us1",
-        observed_at=utcnow(), received_at=utcnow(), lon=1.0, lat=2.0,
-        alt_m=None, speed_ms=None, heading_deg=None,
+        source="usgs",
+        kind="earthquake",
+        entity_id="us1",
+        observed_at=utcnow(),
+        received_at=utcnow(),
+        lon=1.0,
+        lat=2.0,
+        alt_m=None,
+        speed_ms=None,
+        heading_deg=None,
     )
     back = Event.from_fields(e.to_fields())
     assert back.alt_m is None and back.speed_ms is None and back.heading_deg is None
@@ -52,7 +59,11 @@ def test_from_bytes():
 def test_naive_datetime_rejected():
     with pytest.raises(ValueError):
         Event(
-            source="usgs", kind="earthquake", entity_id="x",
-            observed_at=datetime(2026, 1, 1), received_at=utcnow(),
-            lon=0.0, lat=0.0,
+            source="usgs",
+            kind="earthquake",
+            entity_id="x",
+            observed_at=datetime(2026, 1, 1),
+            received_at=utcnow(),
+            lon=0.0,
+            lat=0.0,
         )

@@ -9,7 +9,9 @@ import respx
 from collectors.runtime import UpstreamError
 from collectors.usgs import USGS_URL, fetch_usgs, parse_usgs
 
-DOC = json.loads((Path(__file__).parent / "fixtures" / "usgs_all_hour.json").read_text())
+DOC = json.loads(
+    (Path(__file__).parent / "fixtures" / "usgs_all_hour.json").read_text()
+)
 NOW = datetime(2026, 12, 12, tzinfo=UTC)
 
 
@@ -30,7 +32,10 @@ def test_parse_fields():
     assert e.received_at == NOW
     assert e.attrs["url"] == f["properties"]["url"]
     assert e.attrs["magType"] == f["properties"]["magType"]
-    assert e.attrs["updated"] == datetime.fromtimestamp(f["properties"]["updated"] / 1000, UTC).isoformat()
+    assert (
+        e.attrs["updated"]
+        == datetime.fromtimestamp(f["properties"]["updated"] / 1000, UTC).isoformat()
+    )
     assert (e.alt_m, e.speed_ms, e.heading_deg) == (None, None, None)
 
 
@@ -56,7 +61,9 @@ async def test_fetch_5xx_is_upstream():
 
 @respx.mock
 async def test_fetch_html_is_upstream():
-    respx.get(USGS_URL).respond(200, text="<html>maintenance</html>", headers={"content-type": "text/html"})
+    respx.get(USGS_URL).respond(
+        200, text="<html>maintenance</html>", headers={"content-type": "text/html"}
+    )
     async with httpx.AsyncClient() as c:
         with pytest.raises(UpstreamError):
             await fetch_usgs(c)

@@ -16,7 +16,15 @@ async def redis():
 
 def ev(kind, source, eid):
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    return Event(source=source, kind=kind, entity_id=eid, observed_at=now, received_at=now, lon=1.0, lat=2.0)
+    return Event(
+        source=source,
+        kind=kind,
+        entity_id=eid,
+        observed_at=now,
+        received_at=now,
+        lon=1.0,
+        lat=2.0,
+    )
 
 
 def test_stream_key():
@@ -27,7 +35,11 @@ def test_stream_key():
 async def test_publish_writes_to_kind_stream(redis):
     n = await publish(
         redis,
-        [ev("aircraft", "opensky", "a"), ev("aircraft", "opensky", "b"), ev("earthquake", "usgs", "q")],
+        [
+            ev("aircraft", "opensky", "a"),
+            ev("aircraft", "opensky", "b"),
+            ev("earthquake", "usgs", "q"),
+        ],
     )
     assert n == 3
     assert await redis.xlen("events:aircraft") == 2

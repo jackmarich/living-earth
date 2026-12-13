@@ -12,7 +12,10 @@ T0 = datetime(2026, 12, 12, tzinfo=UTC)
 
 def haversine_km(lat1, lon1, lat2, lon2):
     p1, p2 = math.radians(lat1), math.radians(lat2)
-    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    a = (
+        math.sin((p2 - p1) / 2) ** 2
+        + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    )
     return 2 * 6371.0 * math.asin(math.sqrt(a))
 
 
@@ -53,7 +56,9 @@ def test_tile_ids_unique():
     assert len({t.id for t in tiles}) == len(tiles)
 
 
-@pytest.mark.parametrize("count,expected", [(0, 1800), (1, 600), (9, 600), (10, 300), (49, 300), (50, 120)])
+@pytest.mark.parametrize(
+    "count,expected", [(0, 1800), (1, 600), (9, 600), (10, 300), (49, 300), (50, 120)]
+)
 def test_due_intervals(count, expected):
     assert due_interval_s(count) == expected
 
@@ -92,7 +97,9 @@ def test_restore_ignores_unknown_tile_id():
 def test_never_fetched_outranked_by_busy_tile_3x_overdue():
     s = TileScheduler([Tile("a", 40, 0), Tile("b", 70, 0)], start=T0)
     s.record("b", T0, 80)
-    now = T0 + timedelta(seconds=360)  # 3 x 120 s; the unknown tile scores 2160/1800 = 1.2
+    now = T0 + timedelta(
+        seconds=360
+    )  # 3 x 120 s; the unknown tile scores 2160/1800 = 1.2
     assert s.next_tile(now).id == "b"
 
 
@@ -124,7 +131,9 @@ def test_failure_moves_on_but_keeps_count():
     s.record_failure("a", T0 + timedelta(seconds=100))
     assert s.next_tile(T0 + timedelta(seconds=110)).id == "b"
     s.record("b", T0 + timedelta(seconds=110), 0)
-    assert s.next_tile(T0 + timedelta(seconds=230)).id == "a"  # a kept its busy 120 s interval
+    assert (
+        s.next_tile(T0 + timedelta(seconds=230)).id == "a"
+    )  # a kept its busy 120 s interval
 
 
 def test_coverage_counts():
