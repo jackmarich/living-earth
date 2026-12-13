@@ -9,14 +9,17 @@ import { AircraftMotion } from '../layers/aircraftMotion'
 import { AIRCRAFT_LAYER_ID, aircraftMainLayer, aircraftOverlays } from '../layers/aircraftLayer'
 import { selectedTrail } from '../layers/trail'
 import { QUAKE_LAYER_ID, quakeLayers } from '../layers/quakeLayer'
+import { VESSEL_LAYER_ID, VesselMotion, vesselMainLayer, vesselOverlays } from '../layers/vesselLayer'
 import { Header } from '../ui/Header'
 import { LayersPanel } from '../ui/LayersPanel'
 import { RightNowPanel } from '../ui/RightNowPanel'
-import { DetailsPanel, type AircraftDetails, type QuakeDetails, type Selection } from '../ui/DetailsPanel'
+import { DetailsPanel, type AircraftDetails, type EntityDetails, type Selection, type VesselDetails } from '../ui/DetailsPanel'
 import { Attribution } from '../ui/Attribution'
 import { usePoll } from '../ui/usePoll'
 
-const ALL_KINDS: Kind[] = ['aircraft', 'earthquake']
+const ALL_KINDS: Kind[] = ['aircraft', 'earthquake', 'vessel']
+/** Details poll per kind: planes move fast, ships and quakes barely change. */
+const DETAILS_POLL_MS: Record<Kind, number> = { aircraft: 30_000, earthquake: 60_000, vessel: 60_000 }
 /** Quake ages (fade) are refreshed this often; the pulse itself animates on the GPU. */
 const AGE_TICK_MS = 30_000
 
@@ -26,22 +29,34 @@ export function GlobePage() {
   const { client, layers: stores } = live
   const ac = stores.aircraft
   const eq = stores.earthquake
+  const vs = stores.vessel
   // The stores are mutable; their version numbers are what changes per message.
   const acVersion = ac.version
   const eqVersion = eq.version
+  const vsVersion = vs.version
 
   // Glide state follows every change, before React renders the new layers.
+  // Each GlideMotion ignores changes of other kinds.
   const [motion] = useState(() => new AircraftMotion())
+  const [vsMotion] = useState(() => new VesselMotion())
   useEffect(
     () => client.subscribe((changes) => {
       const now = client.serverNow()
-      for (const ch of changes) motion.apply(stores.aircraft, ch, now)
+      for (const ch of changes) {
+        motion.apply(stores.aircraft, ch, now)
+        vsMotion.apply(stores.vessel, ch, now)
+      }
     }),
-    [client, motion, stores],
+    [client, motion, vsMotion, stores],
   )
   const extensions = useMemo(() => {
     const nowMs = () => client.serverNow() * 1000
-    return { plane: new MotionExtension({ nowMs, orient: true }), ring: new MotionExtension({ nowMs }) }
+    // One oriented extension per icon layer; one plain one shared by the rings.
+    return {
+      plane: new MotionExtension({ nowMs, orient: true }),
+      ship: new MotionExtension({ nowMs, orient: true }),
+      ring: new MotionExtension({ nowMs }),
+    }
   }, [client])
 
   const [ageNow, setAgeNow] = useState(() => client.serverNow())
@@ -55,7 +70,7 @@ export function GlobePage() {
   // A selection whose layer is switched off is dropped.
   const selection = picked && kinds.includes(picked.kind) ? picked : null
   const entityUrl = selection ? `/api/entity/${selection.kind}/${encodeURIComponent(selection.id)}` : null
-  const entity = usePoll<AircraftDetails | QuakeDetails>(entityUrl, selection?.kind === 'aircraft' ? 30_000 : 60_000)
+  const entity = usePoll<EntityDetails>(entityUrl, selection ? DETAILS_POLL_MS[selection.kind] : 60_000)
   const store = selection ? stores[selection.kind] : null
   const selectedSlot = selection && store ? (store.slotOf(selection.id) ?? null) : null
   const liveRow = selectedSlot != null && store ? store.read(selectedSlot) : null
@@ -80,13 +95,17 @@ export function GlobePage() {
         const id = ac.ids[info.index]
         if (id) return setSelection({ kind: 'aircraft', id })
       }
+      if (info.layer?.id === VESSEL_LAYER_ID && info.index >= 0) {
+        const id = vs.ids[info.index]
+        if (id) return setSelection({ kind: 'vessel', id })
+      }
       if (info.layer?.id === QUAKE_LAYER_ID && typeof info.object === 'number') {
         const id = eq.ids[info.object]
         if (id) return setSelection({ kind: 'earthquake', id })
       }
       setSelection(null)
     },
-    [ac, eq],
+    [ac, eq, vs],
   )
 
   const selectQuake = useCallback(
@@ -103,8 +122,10 @@ export function GlobePage() {
   // -- layers ---------------------------------------------------------------
   const showAc = kinds.includes('aircraft')
   const showEq = kinds.includes('earthquake')
+  const showVs = kinds.includes('vessel')
   const acSelected = selection?.kind === 'aircraft' ? selectedSlot : null
   const eqSelected = selection?.kind === 'earthquake' ? selectedSlot : null
+  const vsSelected = selection?.kind === 'vessel' ? selectedSlot : null
   const trackData = selection?.kind === 'aircraft' ? (entity.data as AircraftDetails | null)?.track : null
   const track = useMemo(() => {
     if (!trackData || acSelected == null) return null
@@ -130,12 +151,35 @@ export function GlobePage() {
     () => [acOverlays.track, acMain, acOverlays.ring].filter((l): l is NonNullable<typeof l> => l !== null),
     [acMain, acOverlays],
   )
+  const vsTrackData = selection?.kind === 'vessel' ? (entity.data as VesselDetails | null)?.track : null
+  const vsTrack = useMemo(() => {
+    if (!vsTrackData || vsSelected == null) return null
+    return selectedTrail(vsTrackData, vsMotion.state(vs, vsSelected), client.serverNow())
+    // vsVersion / ageNow: re-extend the trail to where the ship is drawn now.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [vsTrackData, vsSelected, vs, vsMotion, client, vsVersion, ageNow])
+  const vsMain = useMemo(
+    () => vesselMainLayer({ store: vs, motion: vsMotion, extension: extensions.ship, version: vsVersion, visible: showVs }),
+    [vs, vsMotion, extensions, vsVersion, showVs],
+  )
+  const vsOverlays = useMemo(
+    () =>
+      vesselOverlays({
+        store: vs, motion: vsMotion, extension: extensions.ring, version: vsVersion, visible: showVs,
+        selectedSlot: vsSelected, track: vsTrack,
+      }),
+    [vs, vsMotion, extensions, vsVersion, showVs, vsSelected, vsTrack],
+  )
+  const vsLayers = useMemo(
+    () => [vsOverlays.track, vsMain, vsOverlays.ring].filter((l): l is NonNullable<typeof l> => l !== null),
+    [vsMain, vsOverlays],
+  )
   const eqLayers = useMemo(
     () => quakeLayers({ store: eq, version: eqVersion, visible: showEq, nowSec: ageNow, selectedSlot: eqSelected }),
     [eq, eqVersion, showEq, ageNow, eqSelected],
   )
-  // Quakes under planes: rings are big and translucent, planes are small.
-  const layers = useMemo(() => [...eqLayers, ...acLayers], [eqLayers, acLayers])
+  // Quakes under ships under planes: rings are big and translucent, planes fly over the sea.
+  const layers = useMemo(() => [...eqLayers, ...vsLayers, ...acLayers], [eqLayers, vsLayers, acLayers])
 
   const toggle = useCallback((k: Kind) => {
     setKinds((ks) => (ks.includes(k) ? ks.filter((x) => x !== k) : [...ks, k]))
@@ -148,7 +192,7 @@ export function GlobePage() {
       <div className="vignette" aria-hidden="true" />
       <Header state={live.state} page="globe" everLive={live.lastUpdate > 0} />
       <div className="col col-left">
-        <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count }} onToggle={toggle} />
+        <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count }} onToggle={toggle} />
       </div>
       <div className="col col-right">
         <RightNowPanel nowSec={nowSec} onSelectQuake={selectQuake} />

@@ -1,5 +1,5 @@
 import type { Kind } from '../live/protocol'
-import { ALTITUDE_LEGEND, DEPTH_LEGEND } from '../layers/colors'
+import { ALTITUDE_LEGEND, DEPTH_LEGEND, VESSEL_LEGEND } from '../layers/colors'
 import { fmtCount } from './format'
 
 const gradient = (stops: readonly (readonly [number, string])[]) => {
@@ -8,7 +8,7 @@ const gradient = (stops: readonly (readonly [number, string])[]) => {
   return `linear-gradient(90deg, ${stops.map(([v, c]) => `${c} ${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`).join(', ')})`
 }
 
-const SOON = ['Ships', 'Fires', 'Storms'] as const
+const SOON = ['Fires', 'Storms'] as const
 
 export function LayersPanel({
   kinds,
@@ -56,6 +56,23 @@ export function LayersPanel({
                 <span>700 km</span>
               </div>
             </div>
+          )}
+        </li>
+        <li>
+          <button type="button" className="toggle" aria-pressed={on('vessel')} onClick={() => onToggle('vessel')}>
+            <span className="sw" aria-hidden="true" />
+            <span className="name">Ships</span>
+            <span className="num mono">{on('vessel') ? fmtCount(counts.vessel) : 'off'}</span>
+          </button>
+          {on('vessel') && (
+            <ul className="legend cats" aria-label="Ship categories">
+              {VESSEL_LEGEND.map((e) => (
+                <li key={e.label}>
+                  <i style={{ background: e.css }} aria-hidden="true" />
+                  {e.label}
+                </li>
+              ))}
+            </ul>
           )}
         </li>
         {SOON.map((name) => (

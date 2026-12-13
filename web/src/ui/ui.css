@@ -748,3 +748,40 @@ a {
     display: none;
   }
 }
+
+/* --- ships ------------------------------------------------------------- */
+
+.legend.cats {
+  list-style: none;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 10px;
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.legend.cats li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.legend.cats i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.swatch.inline {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  vertical-align: 1px;
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  .legend.cats {
+    display: none;
+  }
+}

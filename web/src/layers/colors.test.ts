@@ -5,6 +5,9 @@ import {
   depthColor,
   magRadiusPx,
   quakeOpacity,
+  VESSEL_CATS,
+  VESSEL_LEGEND,
+  vesselColor,
 } from './colors'
 
 const dist = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
@@ -84,5 +87,53 @@ describe('quakeOpacity', () => {
     expect(mid).toBeLessThan(1)
     expect(mid).toBeGreaterThan(0.3)
     expect(quakeOpacity(Number.NaN)).toBeCloseTo(0.3)
+  })
+})
+
+describe('vesselColor', () => {
+  it('has the agreed hue per category', () => {
+    const hue = (c: number[]) => {
+      const [r, g, b] = c.map((x) => x / 255)
+      const max = Math.max(r, g, b)
+      const min = Math.min(r, g, b)
+      const d = max - min
+      if (d === 0) return -1
+      const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+      return (h * 60 + 360) % 360
+    }
+    expect(hue(vesselColor('cargo'))).toBeGreaterThan(90) // green
+    expect(hue(vesselColor('cargo'))).toBeLessThan(160)
+    expect(hue(vesselColor('tanker'))).toBeLessThan(30) // red-orange
+    expect(hue(vesselColor('passenger'))).toBeGreaterThan(200) // blue
+    expect(hue(vesselColor('passenger'))).toBeLessThan(240)
+    expect(hue(vesselColor('fishing'))).toBeGreaterThan(40) // yellow
+    expect(hue(vesselColor('fishing'))).toBeLessThan(65)
+    expect(hue(vesselColor('pleasure'))).toBeGreaterThan(255) // violet
+    expect(hue(vesselColor('pleasure'))).toBeLessThan(300)
+    expect(hue(vesselColor('highspeed'))).toBeGreaterThan(170) // cyan
+    expect(hue(vesselColor('highspeed'))).toBeLessThan(200)
+  })
+
+  it('tug and other share the grey; unknown categories are other', () => {
+    expect(vesselColor('tug')).toEqual(vesselColor('other'))
+    expect(vesselColor(null)).toEqual(vesselColor('other'))
+    expect(vesselColor('submarine')).toEqual(vesselColor('other'))
+    const [r, g, b] = vesselColor('other')
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(40)
+  })
+
+  it('every colored category is distinct', () => {
+    const colored = VESSEL_CATS.filter((c) => c !== 'tug' && c !== 'other')
+    for (const a of colored) for (const b of colored) if (a !== b) expect(dist(vesselColor(a), vesselColor(b))).toBeGreaterThan(60)
+  })
+
+  it('legend lists every category once, with labels and CSS colors', () => {
+    const cats = VESSEL_LEGEND.flatMap((e) => e.cats)
+    expect([...cats].sort()).toEqual([...VESSEL_CATS].sort())
+    for (const e of VESSEL_LEGEND) {
+      expect(e.label).toBeTruthy()
+      expect(e.css).toBe(`rgb(${vesselColor(e.cats[0]).join(' ')})`)
+    }
+    expect(VESSEL_LEGEND.find((e) => e.cats.includes('tug'))?.cats).toEqual(['tug', 'other'])
   })
 })

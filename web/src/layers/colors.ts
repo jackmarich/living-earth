@@ -134,3 +134,48 @@ export function quakeOpacity(ageSec: number): number {
 
 /** Quakes younger than this pulse. */
 export const PULSE_MAX_AGE_SEC = HOUR
+
+// --- ships -------------------------------------------------------------------
+
+/** Ship categories as sent by the API (`shared/ais.py` `ship_category`). */
+export const VESSEL_CATS = ['cargo', 'tanker', 'passenger', 'fishing', 'tug', 'pleasure', 'highspeed', 'other'] as const
+export type VesselCat = (typeof VESSEL_CATS)[number]
+
+const SHIP_GREY: RGB = [150, 160, 174]
+const VESSEL_COLORS: Record<VesselCat, RGB> = {
+  cargo: [88, 214, 120], // green
+  tanker: [255, 108, 60], // red-orange
+  passenger: [72, 150, 255], // blue
+  fishing: [246, 212, 64], // yellow
+  tug: SHIP_GREY,
+  pleasure: [184, 116, 255], // violet
+  highspeed: [56, 226, 238], // cyan
+  other: SHIP_GREY,
+}
+
+/** Ship category to color. Unknown / missing categories are "other" (grey). */
+export function vesselColor(cat: string | null | undefined): RGB {
+  return VESSEL_COLORS[(cat ?? 'other') as VesselCat] ?? VESSEL_COLORS.other
+}
+
+/** Category labels for the UI. */
+export const VESSEL_CAT_LABEL: Record<VesselCat, string> = {
+  cargo: 'Cargo',
+  tanker: 'Tanker',
+  passenger: 'Passenger',
+  fishing: 'Fishing',
+  tug: 'Tug',
+  pleasure: 'Pleasure',
+  highspeed: 'High-speed',
+  other: 'Other',
+}
+
+/** Legend entries (tug and other share the grey, so one entry). */
+export const VESSEL_LEGEND: { cats: VesselCat[]; label: string; css: string }[] = [
+  ...(['cargo', 'tanker', 'passenger', 'fishing', 'pleasure', 'highspeed'] as const).map((c) => ({
+    cats: [c] as VesselCat[],
+    label: VESSEL_CAT_LABEL[c],
+    css: `rgb(${VESSEL_COLORS[c].join(' ')})`,
+  })),
+  { cats: ['tug', 'other'], label: 'Tug / other', css: `rgb(${SHIP_GREY.join(' ')})` },
+]

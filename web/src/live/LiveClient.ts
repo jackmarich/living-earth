@@ -106,6 +106,7 @@ export class LiveClient {
   readonly layers: Record<Kind, KindStore> = {
     aircraft: new KindStore('aircraft'),
     earthquake: new KindStore('earthquake'),
+    vessel: new KindStore('vessel'),
   }
 
   /** Replaced (new identity) on every notification; safe for useSyncExternalStore. */

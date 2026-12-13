@@ -4,13 +4,14 @@
 export const FIELDS = {
   aircraft: ['id', 'lon', 'lat', 'alt_m', 'speed_ms', 'heading_deg', 't', 'callsign', 'on_ground'],
   earthquake: ['id', 'lon', 'lat', 'mag', 'depth_km', 't', 'place'],
+  vessel: ['id', 'lon', 'lat', 'speed_ms', 'heading_deg', 't', 'name', 'cat', 'flag'],
 } as const satisfies Record<string, readonly string[]>
 
 export type Kind = keyof typeof FIELDS
 export const KINDS = Object.keys(FIELDS) as Kind[]
 
 /** Fields stored as strings; every other non-id field is numeric (NaN = null). */
-export const STRING_FIELDS: ReadonlySet<string> = new Set(['callsign', 'place'])
+export const STRING_FIELDS: ReadonlySet<string> = new Set(['callsign', 'place', 'name', 'cat', 'flag'])
 /** Numeric columns that are really booleans (stored 0/1). */
 export const BOOL_FIELDS: ReadonlySet<string> = new Set(['on_ground'])
 

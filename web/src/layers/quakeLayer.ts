@@ -6,7 +6,7 @@
 import { LayerExtension, type Layer } from '@deck.gl/core'
 import { ScatterplotLayer } from '@deck.gl/layers'
 import type { KindStore } from '../live/KindStore'
-import { NO_DEPTH } from './aircraftLayer'
+import { NO_DEPTH } from './motionLayer'
 import { PULSE_MAX_AGE_SEC, depthColor, magRadiusPx, quakeOpacity } from './colors'
 
 export const QUAKE_LAYER_ID = 'earthquakes'

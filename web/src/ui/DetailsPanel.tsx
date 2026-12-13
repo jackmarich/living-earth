@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { LiveRow } from '../live/protocol'
-import { altitudeColor, depthColor } from '../layers/colors'
+import { VESSEL_CAT_LABEL, altitudeColor, depthColor, vesselColor, type VesselCat } from '../layers/colors'
 import { DASH, fmtAgo, fmtFeet, fmtHeading, fmtKnots } from './format'
 import { icaoCountry } from './icaoCountry'
 import { fetchRoute, routeCallsign, routeFits, type Airport, type FlightRoute } from './route'
+import { fetchVesselInfo, flagName, navStatusText, type VesselInfo } from './vesselInfo'
 
-export type Selection = { kind: 'aircraft' | 'earthquake'; id: string }
+export type Selection = { kind: 'aircraft' | 'earthquake' | 'vessel'; id: string }
 
 export interface AircraftDetails {
   id: string
@@ -17,6 +18,33 @@ export interface AircraftDetails {
   t: number
   track: [number, number, number][]
 }
+
+export interface VesselDetails {
+  id: string
+  lon: number
+  lat: number
+  speed_ms: number | null
+  heading_deg: number | null
+  t: number
+  name: string | null
+  cat: string | null
+  flag: string | null
+  /** 6 h of stored positions, oldest first: [lon, lat, epochSec]. */
+  track: [number, number, number][]
+  attrs: {
+    type?: number
+    class?: string
+    length?: number
+    beam?: number
+    nav_status?: number
+    /** Upstream feed of the latest report (the tile's `source`). */
+    upstream?: string
+  }
+}
+
+export type EntityDetails = AircraftDetails | QuakeDetails | VesselDetails
+
+const TITLES: Record<Selection['kind'], string> = { aircraft: 'Aircraft', earthquake: 'Earthquake', vessel: 'Ship' }
 
 export interface QuakeDetails {
   id: string
@@ -58,7 +86,7 @@ export function DetailsPanel({
   selection: Selection
   /** The entity's current live row (null once it has left the live view). */
   live: LiveRow | null
-  details: AircraftDetails | QuakeDetails | null
+  details: EntityDetails | null
   error: string | null
   nowSec: number
   onClose: () => void
@@ -66,7 +94,7 @@ export function DetailsPanel({
   return (
     <section className="panel details" aria-label="Details">
       <div className="details-head">
-        <h2 className="label">{selection.kind === 'aircraft' ? 'Aircraft' : 'Earthquake'}</h2>
+        <h2 className="label">{TITLES[selection.kind]}</h2>
         <button type="button" className="close" onClick={onClose} aria-label="Close details">
           <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
             <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.4" />
@@ -75,6 +103,8 @@ export function DetailsPanel({
       </div>
       {selection.kind === 'aircraft' ? (
         <AircraftBody id={selection.id} live={live} details={details as AircraftDetails | null} nowSec={nowSec} />
+      ) : selection.kind === 'vessel' ? (
+        <VesselBody id={selection.id} live={live} details={details as VesselDetails | null} nowSec={nowSec} />
       ) : (
         <QuakeBody live={live} details={details as QuakeDetails | null} nowSec={nowSec} />
       )}
@@ -176,6 +206,96 @@ function AircraftBody({
       <a className="ext" href={`https://globe.adsb.fi/?icao=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">
         Open on adsb.fi ↗
       </a>
+    </>
+  )
+}
+
+/** Open Waters voyage details for the clicked ship: undefined while loading, null when unknown. */
+function useVesselInfo(mmsi: string): VesselInfo | null | undefined {
+  const [state, setState] = useState<{ mmsi: string; info: VesselInfo | null | undefined }>({ mmsi, info: undefined })
+  useEffect(() => {
+    let live = true
+    fetchVesselInfo(mmsi).then((info) => live && setState({ mmsi, info }))
+    return () => {
+      live = false
+    }
+  }, [mmsi])
+  return state.mmsi === mmsi ? state.info : undefined
+}
+
+/** "→ DESTINATION · ETA" (AIS reports only where a ship is going, not where it came from). */
+function destinationText(info: VesselInfo | null | undefined): string {
+  if (info === undefined) return '…'
+  if (!info?.destination) return DASH
+  return `→ ${info.destination}${info.eta ? ` · ${info.eta}` : ''}`
+}
+
+const metres = (v: number | null) => (v == null ? null : `${Math.round(v * 10) / 10}`)
+function sizeText(length: number | null, beam: number | null): string {
+  const l = metres(length)
+  const b = metres(beam)
+  if (l && b) return `${l} × ${b} m`
+  return l ? `${l} m` : DASH
+}
+
+function VesselBody({
+  id,
+  live,
+  details,
+  nowSec,
+}: {
+  id: string
+  live: LiveRow | null
+  details: VesselDetails | null
+  nowSec: number
+}) {
+  const src = live ?? (details as unknown as LiveRow | null)
+  const name = (typeof src?.name === 'string' && src.name.trim()) || null
+  const cat = (typeof src?.cat === 'string' ? src.cat : 'other') as VesselCat
+  const flag = typeof src?.flag === 'string' ? src.flag : null
+  const attrs = details?.attrs ?? {}
+  const t = num(src?.t)
+  const info = useVesselInfo(id)
+  const credit = info?.credit ?? attrs.upstream ?? null
+  const color = rgb(vesselColor(cat))
+  return (
+    <>
+      <div className="title">
+        <span className="swatch" style={{ background: color }} />
+        <span className="mono big">{name ?? id}</span>
+      </div>
+      <dl className="kvs">
+        <Row k="Destination" v={<span title="As reported by the crew; ETA is UTC">{destinationText(info)}</span>} />
+        <Row k="MMSI" v={id} />
+        <Row
+          k="Category"
+          v={
+            <>
+              <span className="swatch inline" style={{ background: color }} />
+              {VESSEL_CAT_LABEL[cat] ?? VESSEL_CAT_LABEL.other}
+            </>
+          }
+        />
+        <Row k="Flag" v={flagName(flag) ?? DASH} />
+        <Row k="Length × beam" v={sizeText(num(attrs.length), num(attrs.beam))} />
+        <Row k="Speed" v={fmtKnots(num(src?.speed_ms))} />
+        <Row k="Course" v={fmtHeading(num(src?.heading_deg))} />
+        <Row k="Status" v={navStatusText(num(attrs.nav_status)) ?? DASH} />
+        {info?.callsign && <Row k="Callsign" v={info.callsign} />}
+        {info?.imo != null && <Row k="IMO" v={info.imo} />}
+        {info?.draught != null && <Row k="Draught" v={`${info.draught} m`} />}
+        <Row k="Position" v={coord(num(src?.lat), num(src?.lon))} />
+        <Row k="Last report" v={t == null ? DASH : fmtAgo(nowSec - t)} />
+        <Row k="Track, 6 h" v={details ? `${details.track.length} pts` : '…'} />
+      </dl>
+      {!live && <p className="dim small">No longer in the live view.</p>}
+      <p className="dim small route-note">
+        Ship data:{' '}
+        <a href="https://openwaters.io/ais/" target="_blank" rel="noreferrer">
+          Open Waters AIS
+        </a>
+        {credit ? ` · ${credit}` : ''}
+      </p>
     </>
   )
 }

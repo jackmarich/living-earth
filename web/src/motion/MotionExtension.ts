@@ -30,7 +30,8 @@
  *   - Changes that came from a SNAPSHOT (connect, reconnect, resync): skip the
  *     glide and place the plane directly at its new prediction. The old drawn
  *     position may be minutes stale, and a long glide would look like a streak.
- * `aircraftMotion.ts` implements this; it is unit-tested there.
+ * `layers/glideMotion.ts` implements this for every moving kind (aircraft,
+ * vessels); it is unit-tested in aircraftMotion.test.ts and vesselLayer.test.ts.
  *
  * `orient: true` (IconLayer only) replaces the layer's `getAngle` with the
  * heading measured on screen: the shader projects the predicted point and a
