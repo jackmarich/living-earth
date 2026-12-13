@@ -352,9 +352,6 @@ a {
   display: grid;
   gap: 5px;
   width: 100%;
-  margin-top: 14px;
-  padding: 10px 0 2px;
-  border-top: 1px solid var(--hair);
   cursor: pointer;
 }
 .largest:hover .place {
@@ -380,19 +377,61 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.regions {
-  margin-top: 12px;
-  padding-top: 10px;
+/* Collapsible sections under the headline numbers: closed until clicked. */
+.fold {
+  margin-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--hair);
 }
-.regions ul {
+.fold:first-of-type {
+  margin-top: 14px;
+}
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   list-style: none;
-  margin: 8px 0 0;
+  cursor: pointer;
+  user-select: none;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary::after {
+  content: '';
+  margin-left: auto;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--dim);
+  border-bottom: 1.5px solid var(--dim);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+.fold[open] > summary::after {
+  transform: rotate(45deg);
+}
+.fold > summary:hover .label {
+  color: var(--text);
+}
+.fold > summary:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.fold .peek {
+  font-size: 11px;
+  color: #ff7d97;
+}
+.fold-body {
+  margin-top: 8px;
+}
+.bars {
+  list-style: none;
+  margin: 0;
   padding: 0;
   display: grid;
   gap: 6px;
 }
-.regions li {
+.bars li {
   display: grid;
   grid-template-columns: 96px 1fr 44px;
   align-items: center;
@@ -736,7 +775,7 @@ a {
   .col-right {
     width: calc(100% - 172px - 40px);
   }
-  .regions,
+  .fold,
   .legend {
     display: none;
   }

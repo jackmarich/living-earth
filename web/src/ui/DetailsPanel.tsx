@@ -8,6 +8,7 @@ import { fetchRoute, routeCallsign, routeFits, type Airport, type FlightRoute } 
 import { fetchVesselInfo, flagName, navStatusText, type VesselInfo } from './vesselInfo'
 import { fireSatellites, type FireDetection } from './fireInfo'
 import { fmtWind } from './stormInfo'
+import { destinationView, loadPorts, type PortTable } from './ports'
 
 export type Selection = { kind: 'aircraft' | 'earthquake' | 'vessel' | 'fire' | 'storm'; id: string }
 
@@ -252,11 +253,17 @@ function useVesselInfo(mmsi: string): VesselInfo | null | undefined {
   return state.mmsi === mmsi ? state.info : undefined
 }
 
-/** "→ DESTINATION · ETA" (AIS reports only where a ship is going, not where it came from). */
-function destinationText(info: VesselInfo | null | undefined): string {
-  if (info === undefined) return '…'
-  if (!info?.destination) return DASH
-  return `→ ${info.destination}${info.eta ? ` · ${info.eta}` : ''}`
+/** The UN/LOCODE port table, loaded the first time a ship panel opens. */
+function usePorts(): PortTable | null {
+  const [table, setTable] = useState<PortTable | null>(null)
+  useEffect(() => {
+    let live = true
+    loadPorts().then((t) => live && setTable(t))
+    return () => {
+      live = false
+    }
+  }, [])
+  return table
 }
 
 const metres = (v: number | null) => (v == null ? null : `${Math.round(v * 10) / 10}`)
@@ -285,6 +292,8 @@ function VesselBody({
   const attrs = details?.attrs ?? {}
   const t = num(src?.t)
   const info = useVesselInfo(id)
+  const ports = usePorts()
+  const dest = destinationView(info, ports)
   const credit = info?.credit ?? attrs.upstream ?? null
   const color = rgb(vesselColor(cat))
   return (
@@ -294,7 +303,7 @@ function VesselBody({
         <span className="mono big">{name ?? id}</span>
       </div>
       <dl className="kvs">
-        <Row k="Destination" v={<span title="As reported by the crew; ETA is UTC">{destinationText(info)}</span>} />
+        <Row k="Destination" v={<span title={dest.title}>{dest.text}</span>} />
         <Row k="MMSI" v={id} />
         <Row
           k="Category"

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { VESSEL_CATS, VESSEL_CAT_LABEL, fireColor, vesselColor } from '../layers/colors'
 import { fmtAgo, fmtCount } from './format'
 import { usePoll } from './usePoll'
@@ -65,63 +66,76 @@ export function RightNowPanel({
         </div>
       </dl>
       {big && (
-        <button type="button" className="largest" onClick={() => onSelectQuake(big.id)}>
-          <span className="label">Largest quake · 24 h</span>
-          <span className="largest-row">
-            <span className="mono mag">M{big.mag.toFixed(1)}</span>
-            <span className="place">{big.place ?? 'Unknown location'}</span>
-          </span>
-          <span className="dim mono small">{fmtAgo(nowSec - big.t)}</span>
-        </button>
+        <Fold title="Largest quake · 24 h" peek={`M${big.mag.toFixed(1)}`}>
+          <button type="button" className="largest" onClick={() => onSelectQuake(big.id)}>
+            <span className="largest-row">
+              <span className="mono mag">M{big.mag.toFixed(1)}</span>
+              <span className="place">{big.place ?? 'Unknown location'}</span>
+            </span>
+            <span className="dim mono small">{fmtAgo(nowSec - big.t)}</span>
+          </button>
+        </Fold>
       )}
       {shipCats.length > 0 && (
-        <div className="regions">
-          <span className="label">Ships by type</span>
-          <ul>
-            {shipCats.map(([cat, n]) => (
-              <li key={cat}>
-                <span className="rname">{VESSEL_CAT_LABEL[cat]}</span>
-                <span className="rbar" aria-hidden="true">
-                  <i style={{ width: `${(n / topCat) * 100}%`, background: `rgb(${vesselColor(cat).join(' ')} / 0.75)` }} />
-                </span>
-                <span className="mono rnum">{fmtCount(n)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <Fold title="Ships by type">
+          <Bars
+            rows={shipCats.map(([cat, n]) => ({
+              key: cat,
+              name: VESSEL_CAT_LABEL[cat],
+              n,
+              color: `rgb(${vesselColor(cat).join(' ')} / 0.75)`,
+            }))}
+            top={topCat}
+          />
+        </Fold>
       )}
       {fireRegions.length > 0 && (
-        <div className="regions">
-          <span className="label">Active fire cells by region</span>
-          <ul>
-            {fireRegions.map(([name, n]) => (
-              <li key={name}>
-                <span className="rname">{name}</span>
-                <span className="rbar" aria-hidden="true">
-                  <i style={{ width: `${(n / topFire) * 100}%`, background: FIRE_BAR }} />
-                </span>
-                <span className="mono rnum">{fmtCount(n)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <Fold title="Fires by region">
+          <Bars rows={fireRegions.map(([name, n]) => ({ key: name, name, n, color: FIRE_BAR }))} top={topFire} />
+        </Fold>
       )}
       {regions.length > 0 && (
-        <div className="regions">
-          <span className="label">Flights by region</span>
-          <ul>
-            {regions.map((r) => (
-              <li key={r.name}>
-                <span className="rname">{r.name}</span>
-                <span className="rbar" aria-hidden="true">
-                  <i style={{ width: `${(r.aircraft / top) * 100}%` }} />
-                </span>
-                <span className="mono rnum">{fmtCount(r.aircraft)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <Fold title="Flights by region">
+          <Bars rows={regions.map((r) => ({ key: r.name, name: r.name, n: r.aircraft }))} top={top} />
+        </Fold>
       )}
     </section>
+  )
+}
+
+/** A section that starts closed; its title (and an optional headline value) stays visible. */
+function Fold({ title, peek, children }: { title: string; peek?: string; children: ReactNode }) {
+  return (
+    <details className="fold">
+      <summary>
+        <span className="label">{title}</span>
+        {peek && <span className="mono peek">{peek}</span>}
+      </summary>
+      <div className="fold-body">{children}</div>
+    </details>
+  )
+}
+
+interface Bar {
+  key: string
+  name: string
+  n: number
+  /** Bar fill; the default is the flight teal from the stylesheet. */
+  color?: string
+}
+
+function Bars({ rows, top }: { rows: Bar[]; top: number }) {
+  return (
+    <ul className="bars">
+      {rows.map((r) => (
+        <li key={r.key}>
+          <span className="rname">{r.name}</span>
+          <span className="rbar" aria-hidden="true">
+            <i style={{ width: `${(r.n / top) * 100}%`, ...(r.color ? { background: r.color } : {}) }} />
+          </span>
+          <span className="mono rnum">{fmtCount(r.n)}</span>
+        </li>
+      ))}
+    </ul>
   )
 }

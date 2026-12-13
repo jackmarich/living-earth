@@ -13,7 +13,7 @@ Living Earth shows every aircraft adsb.fi can see, the ships Open Waters AIS tra
 ### Features
 
 - **Flights:** every aircraft adsb.fi can see, moved on the GPU between updates.
-- **Ships:** AIS positions from Open Waters vector tiles, split into child tiles where a tile is busy so thinned areas are not silently hidden. Destination and ETA are fetched by your browser on click and never stored by this site.
+- **Ships:** AIS positions from Open Waters vector tiles, split into child tiles where a tile is busy so thinned areas are not silently hidden. Destination and ETA are fetched by your browser on click and never stored by this site. Destinations typed as UN/LOCODE port codes ("GBHRW") are shown as port names ("Harwich, United Kingdom").
 - **Earthquakes:** the USGS past-hour feed, sized by magnitude.
 - **Wildfires:** NASA FIRMS VIIRS detections (low confidence dropped), aggregated to 0.1 degree cells.
 - **Tropical cyclones:** GDACS, with track and forecast cone. With none active the UI says "No active tropical cyclones", which is the normal case.
@@ -82,6 +82,7 @@ The flight rows are v1's measurements and the ship, fire, storm and replay rows 
 - Flight data: [adsb.fi](https://adsb.fi). Open data for personal, non-commercial use.
 - Earthquake data courtesy of the U.S. Geological Survey.
 - Ship data: [Open Waters AIS](https://openwaters.io/ais/). Free for non-commercial use. A ship's panel also shows the per-ship upstream credit that Open Waters returns. Destination and ETA are fetched by the viewer's browser on click and never stored by this site.
+- Port names: [UN/LOCODE](https://unece.org/trade/cefact/unlocode-code-list-country-and-territory) (UNECE), via the CSV republished at [datasets/un-locode](https://github.com/datasets/un-locode). Built into `web/public/ports.json` by `scripts/make_ports.py`.
 - Fire data: [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov) (VIIRS active fire detections, NOAA-20 and NOAA-21).
 - Storm data: [GDACS](https://www.gdacs.org), the Global Disaster Alert and Coordination System.
 - Flight routes (origin and destination): [adsbdb](https://www.adsbdb.com), route data by David Taylor and Jim Mason. Looked up by the viewer's browser on click and never stored by this site, because the route data may not be copied into other databases. Routes are matched by callsign and can be wrong.

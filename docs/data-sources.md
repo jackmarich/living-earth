@@ -194,3 +194,11 @@ Request: `GET https://opendata.adsb.fi/api/v3/lat/51.47/lon/-0.45/dist/25`
   should assert units with a fixture from a real airborne response.
 - `seen`/`seen_pos` are seconds before `now` (sample: 3.8, 55.7). Extra fields
   seen: category, RSSI, messages, distance, direction, registration, type.
+
+## UN/LOCODE (port names, added 2026-12-13)
+
+- What: UNECE's code list for trade and transport locations. Ships often type their destination as a 5-character UN/LOCODE (country + 3 characters, e.g. GBHRW = Harwich); the ship panel turns a known code into the port name.
+- Where: the CSV republished at https://github.com/datasets/un-locode (`data/code-list.csv`, 7.3 MB). `scripts/make_ports.py` keeps only locations whose function marks them as a port and drops entries marked for deletion: 17,567 ports, about 365 KB, in `web/public/ports.json`. The browser fetches it once, the first time a ship is clicked. No server involvement.
+- Terms: UNECE publishes UN/LOCODE free of charge; the republisher's own scripts are PDDL, and it notes the data's own licence is not stated explicitly. Credited in the README.
+- Refresh: UN/LOCODE is updated about twice a year; re-run the script on a newer CSV.
+
