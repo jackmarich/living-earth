@@ -25,8 +25,8 @@ ADMIN_URL = os.environ.get(
 async def test_seed_unreachable_postgres_starts_empty():
     live = LiveState()
     out = await seed_live_state("postgresql://nobody:x@127.0.0.1:1/none", live)
-    assert out == {"aircraft": 0, "earthquake": 0, "vessel": 0}
-    assert live.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0}
+    assert out == {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
+    assert live.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
 
 
 @pytest_asyncio.fixture
@@ -80,7 +80,7 @@ async def test_seed_latest_row_per_aircraft_and_recent_quakes(db_url):
 
     live = LiveState()
     out = await seed_live_state(db_url, live, now=NOW)
-    assert out == {"aircraft": 2, "earthquake": 1, "vessel": 0}
+    assert out == {"aircraft": 2, "earthquake": 1, "vessel": 0, "fire": 0}
 
     snap = live.snapshot({"aircraft", "earthquake"})["layers"]
     ac = {r[0]: r for r in snap["aircraft"]["rows"]}
@@ -118,3 +118,35 @@ async def test_seed_loads_recent_vessels(db_url):
     rows = {r[0]: r for r in live.snapshot({"vessel"})["layers"]["vessel"]["rows"]}
     assert set(rows) == {"1", "3"}  # "2" is older than 30 min
     assert rows["1"][1] == 2.0 and rows["1"][6] == "S1" and rows["1"][7] == "tanker"
+
+
+def fire(key: str, age_h: float, lon: float, lat: float, frp: float) -> Event:
+    t = NOW - timedelta(hours=age_h)
+    return Event(
+        source="firms", kind="fire", entity_id=key, observed_at=t, received_at=t,
+        lon=lon, lat=lat,
+        attrs={"frp": frp, "bright_ti4": 330.0, "confidence": "nominal", "satellite": "N20",
+               "daynight": "D"},
+    )  # fmt: skip
+
+
+@pytest.mark.integration
+async def test_seed_rebuilds_fire_cells_from_last_24h(db_url):
+    c = await asyncpg.connect(db_url)
+    await store_events(
+        c,
+        [
+            fire("a", 1, 10.01, 20.01, 5.0),
+            fire("b", 3, 10.03, 20.03, 30.0),
+            fire("old", 30, 10.02, 20.02, 900.0),  # outside 24 h
+            fire("c", 2, -60.0, -10.0, 2.0),
+        ],
+    )
+    await c.close()
+    live = LiveState()
+    out = await seed_live_state(db_url, live, now=NOW)
+    assert out["fire"] == 3
+    cells = {r[0]: r for r in live.snapshot({"fire"})["layers"]["fire"]["rows"]}
+    assert set(cells) == {"200:100", "-100:-600"}
+    assert cells["200:100"][1:5] == [10.02, 20.02, 30.0, 2]
+    assert cells["200:100"][5] == (NOW - timedelta(hours=1)).timestamp()

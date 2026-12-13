@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from collectors.adsbfi import REQUEST_SPACING_S, make_fetch
+from collectors.firms import make_collector as make_firms
 from collectors.openwaters import make_collector as make_openwaters
 from collectors.runtime import Collector, run_polling
 from collectors.usgs import USGS_INTERVAL_S, fetch_usgs
@@ -35,6 +36,7 @@ REGISTRY: dict[str, Callable[[httpx.AsyncClient, Any], Collector]] = {
     "usgs": _usgs,
     "adsbfi": _adsbfi,
     "openwaters": make_openwaters,
+    "firms": make_firms,
 }
 
 

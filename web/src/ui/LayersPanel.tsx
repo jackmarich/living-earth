@@ -1,5 +1,5 @@
 import type { Kind } from '../live/protocol'
-import { ALTITUDE_LEGEND, DEPTH_LEGEND, VESSEL_LEGEND } from '../layers/colors'
+import { ALTITUDE_LEGEND, DEPTH_LEGEND, FIRE_LEGEND, VESSEL_LEGEND } from '../layers/colors'
 import { fmtCount } from './format'
 
 const gradient = (stops: readonly (readonly [number, string])[]) => {
@@ -8,7 +8,10 @@ const gradient = (stops: readonly (readonly [number, string])[]) => {
   return `linear-gradient(90deg, ${stops.map(([v, c]) => `${c} ${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`).join(', ')})`
 }
 
-const SOON = ['Fires', 'Storms'] as const
+/** FRP stops placed on a log axis (1, 10, 100, 1000 MW are evenly spaced). */
+const FIRE_LOG_LEGEND = FIRE_LEGEND.map(([v, c]) => [Math.log10(v), c] as const)
+
+const SOON = ['Storms'] as const
 
 export function LayersPanel({
   kinds,
@@ -73,6 +76,26 @@ export function LayersPanel({
                 </li>
               ))}
             </ul>
+          )}
+        </li>
+        <li>
+          <button type="button" className="toggle" aria-pressed={on('fire')} onClick={() => onToggle('fire')}>
+            <span className="sw" aria-hidden="true" />
+            <span className="name">Fires</span>
+            <span className="num mono" title="Active 0.1° cells, last 24 h">
+              {on('fire') ? fmtCount(counts.fire) : 'off'}
+            </span>
+          </button>
+          {on('fire') && (
+            <div className="legend">
+              <div className="bar" style={{ background: gradient(FIRE_LOG_LEGEND) }} />
+              <div className="ticks mono">
+                <span>1</span>
+                <span>10</span>
+                <span>100</span>
+                <span>1000 MW</span>
+              </div>
+            </div>
           )}
         </li>
         {SOON.map((name) => (

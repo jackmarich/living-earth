@@ -161,8 +161,8 @@ def test_non_finite_and_bad_positions_dropped_from_wire():
 def test_unknown_kind_ignored():
     s = LiveState()
     e = plane()
-    s.apply(Event(**{**e.__dict__, "kind": "fire"}))
-    assert s.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0}
+    s.apply(Event(**{**e.__dict__, "kind": "storm"}))
+    assert s.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
 
 
 def test_snapshot_size_10k():
@@ -230,3 +230,65 @@ def test_vessel_expires_after_1800s():
     s.expire(T + timedelta(seconds=1801))
     assert s.counts()["vessel"] == 0
     assert s.drain_changes()["layers"]["vessel"]["remove"] == ["123456789"]
+
+
+def fire(key="N21|a", t=T, lon=10.01, lat=20.01, frp=5.0) -> Event:
+    return Event(
+        source="firms", kind="fire", entity_id=key, observed_at=t, received_at=t,
+        lon=lon, lat=lat,
+        attrs={"frp": frp, "bright_ti4": 330.0, "confidence": "nominal", "satellite": "N21",
+               "daynight": "N"},
+    )  # fmt: skip
+
+
+def test_fire_fields_and_cell_aggregation():
+    assert FIELDS["fire"] == ["id", "lon", "lat", "frp", "n", "t", "t0"]
+    s = LiveState()
+    s.apply(fire("a", lon=10.01, lat=20.01, frp=5.0))
+    s.apply(fire("b", t=T + timedelta(minutes=1), lon=10.03, lat=20.03, frp=40.0))
+    s.apply(fire("a", lon=10.01, lat=20.01, frp=5.0))  # same detection again
+    s.apply(fire("c", lon=-60.0, lat=-10.0, frp="x"))  # bad frp: unknown
+    snap = rows(s.snapshot({"fire"}), "fire")
+    cells = {r[0]: r for r in snap}
+    assert set(cells) == {"200:100", "-100:-600"}
+    assert cells["200:100"][1:] == [
+        10.02,
+        20.02,
+        40.0,
+        2,
+        T.timestamp() + 60,
+        T.timestamp(),
+    ]
+    assert cells["-100:-600"][3] is None
+    assert s.counts()["fire"] == 2
+    assert s.get("fire", "200:100")["n"] == 2
+    delta = s.drain_changes()["layers"]["fire"]
+    assert sorted(r[0] for r in delta["upsert"]) == ["-100:-600", "200:100"]
+
+
+def test_fire_cell_expires_24h_after_newest_detection():
+    s = LiveState()
+    s.apply(fire("a", t=T))
+    s.apply(fire("b", t=T + timedelta(hours=2), frp=1.0))
+    s.apply(fire("c", t=T, lon=50.0, lat=50.0))
+    s.drain_changes()
+    s.expire(T + timedelta(hours=24))
+    assert s.counts()["fire"] == 2 and s.drain_changes()["layers"] == {}
+    s.expire(T + timedelta(hours=24, seconds=1))
+    # the older detection leaves its cell; the lone cell goes
+    delta = s.drain_changes()["layers"]["fire"]
+    assert delta["remove"] == ["500:500"]
+    assert [r[0] for r in delta["upsert"]] == ["200:100"] and delta["upsert"][0][4] == 1
+    s.expire(T + timedelta(hours=26, seconds=1))
+    assert s.counts()["fire"] == 0
+    assert s.drain_changes()["layers"]["fire"]["remove"] == ["200:100"]
+
+
+def test_fire_cell_comes_back_after_removal():
+    s = LiveState()
+    s.apply(fire("a", t=T))
+    s.expire(T + timedelta(hours=25))
+    s.drain_changes()
+    s.apply(fire("b", t=T + timedelta(hours=25)))
+    delta = s.drain_changes()["layers"]["fire"]
+    assert delta["remove"] == [] and [r[0] for r in delta["upsert"]] == ["200:100"]

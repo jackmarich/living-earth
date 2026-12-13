@@ -3,6 +3,10 @@ import {
   GROUND_COLOR,
   altitudeColor,
   depthColor,
+  FIRE_LEGEND,
+  fireColor,
+  fireOpacity,
+  fireRadiusPx,
   magRadiusPx,
   quakeOpacity,
   VESSEL_CATS,
@@ -135,5 +139,52 @@ describe('vesselColor', () => {
       expect(e.css).toBe(`rgb(${vesselColor(e.cats[0]).join(' ')})`)
     }
     expect(VESSEL_LEGEND.find((e) => e.cats.includes('tug'))?.cats).toEqual(['tug', 'other'])
+  })
+})
+
+describe('fires', () => {
+  it('FRP ramp runs yellow -> orange -> red -> white-hot', () => {
+    const [r1, g1, b1] = fireColor(1)
+    expect(r1).toBeGreaterThan(200)
+    expect(g1).toBeGreaterThan(180) // yellow
+    expect(b1).toBeLessThan(140)
+    const [r2, g2] = fireColor(10)
+    expect(r2).toBeGreaterThan(200)
+    expect(g2).toBeLessThan(g1) // orange
+    const [r3, g3, b3] = fireColor(100)
+    expect(r3).toBeGreaterThan(180)
+    expect(g3).toBeLessThan(110) // red
+    expect(b3).toBeLessThan(110)
+    const [r4, g4, b4] = fireColor(1000)
+    expect(Math.min(r4, g4, b4)).toBeGreaterThan(200) // white-hot
+    expect(fireColor(1e6)).toEqual(fireColor(1000))
+    expect(fireColor(0.01)).toEqual(fireColor(1))
+  })
+
+  it('unknown FRP is drawn as the coolest color', () => {
+    expect(fireColor(null)).toEqual(fireColor(1))
+    expect(fireColor(Number.NaN)).toEqual(fireColor(1))
+  })
+
+  it('radius grows with detections, clamped 2..9 px', () => {
+    expect(fireRadiusPx(1)).toBe(2)
+    expect(fireRadiusPx(null)).toBe(2)
+    expect(fireRadiusPx(0)).toBe(2)
+    expect(fireRadiusPx(4)).toBeGreaterThan(fireRadiusPx(2))
+    expect(fireRadiusPx(10_000)).toBe(9)
+  })
+
+  it('opacity fades from 1 to 0.25 over 24 h', () => {
+    expect(fireOpacity(0)).toBe(1)
+    expect(fireOpacity(-5)).toBe(1)
+    expect(fireOpacity(12 * 3600)).toBeCloseTo(0.625)
+    expect(fireOpacity(24 * 3600)).toBeCloseTo(0.25)
+    expect(fireOpacity(48 * 3600)).toBeCloseTo(0.25)
+    expect(fireOpacity(Number.NaN)).toBe(0.25)
+  })
+
+  it('legend stops are CSS colors at 1, 10, 100, 1000 MW', () => {
+    expect(FIRE_LEGEND.map(([v]) => v)).toEqual([1, 10, 100, 1000])
+    expect(FIRE_LEGEND[2][1]).toMatch(/^rgb\(/)
   })
 })

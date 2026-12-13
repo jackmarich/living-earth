@@ -5,6 +5,8 @@ export const FIELDS = {
   aircraft: ['id', 'lon', 'lat', 'alt_m', 'speed_ms', 'heading_deg', 't', 'callsign', 'on_ground'],
   earthquake: ['id', 'lon', 'lat', 'mag', 'depth_km', 't', 'place'],
   vessel: ['id', 'lon', 'lat', 'speed_ms', 'heading_deg', 't', 'name', 'cat', 'flag'],
+  /** One row per 0.1° cell: centroid, max FRP (MW), detections, newest and oldest epochs. */
+  fire: ['id', 'lon', 'lat', 'frp', 'n', 't', 't0'],
 } as const satisfies Record<string, readonly string[]>
 
 export type Kind = keyof typeof FIELDS

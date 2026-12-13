@@ -89,7 +89,7 @@ def quake(mag: float, updated: datetime, eid: str = "us7000test") -> Event:
 async def test_migrate_idempotent(db_url):
     c = await asyncpg.connect(db_url)
     try:
-        assert await migrate(c) == ["001_init"]
+        assert await migrate(c) == ["001_init", "002_fires"]
         assert await migrate(c) == []
     finally:
         await c.close()
@@ -315,3 +315,63 @@ async def test_writer_stores_vessels_from_stream(redis, pool):
         n = await c.fetchval("SELECT count(*) FROM positions WHERE kind = 'vessel'")
     assert n == 2
     assert (await redis.xpending(stream_key("vessel"), GROUP))["pending"] == 0
+
+
+def fire(i: int, frp: float | None = 5.0) -> Event:
+    t = T0 + timedelta(minutes=i)
+    return Event(
+        source="firms", kind="fire", entity_id=f"N21|2026-12-12{i:04d}|19.40000|-155.28000",
+        observed_at=t, received_at=T0 + timedelta(hours=3), lon=-155.28, lat=19.4,
+        attrs={"frp": frp, "bright_ti4": 331.5, "confidence": "nominal", "satellite": "N21",
+               "daynight": "D"},
+    )  # fmt: skip
+
+
+async def test_fire_table_is_a_hypertable_with_retention(conn):
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM timescaledb_information.hypertables "
+            "WHERE hypertable_name = 'fire_detections'"
+        )
+        == 1
+    )
+    jobs = {
+        r["proc_name"]
+        for r in await conn.fetch(
+            "SELECT proc_name FROM timescaledb_information.jobs "
+            "WHERE hypertable_name = 'fire_detections'"
+        )
+    }
+    assert "policy_retention" in jobs
+
+
+async def test_store_fire_detections_ignores_duplicates(conn):
+    await store_events(conn, [fire(0), fire(1, frp=None), fire(0)])  # dup in one batch
+    await store_events(conn, [fire(1), fire(2)])  # dup across batches
+    rows = await conn.fetch(
+        "SELECT key, observed_at, received_at, ST_X(geom::geometry) AS x, "
+        "ST_Y(geom::geometry) AS y, frp, bright_ti4, confidence, satellite, daynight "
+        "FROM fire_detections ORDER BY observed_at"
+    )
+    assert [r["key"] for r in rows] == [fire(i).entity_id for i in range(3)]
+    r = rows[0]
+    assert (r["x"], r["y"]) == (-155.28, 19.4)
+    assert r["observed_at"] == T0 and r["received_at"] == T0 + timedelta(hours=3)
+    assert r["frp"] == pytest.approx(5.0) and r["bright_ti4"] == pytest.approx(331.5)
+    assert (r["confidence"], r["satellite"], r["daynight"]) == ("nominal", "N21", "D")
+    assert rows[1]["frp"] is None
+    assert await conn.fetchval("SELECT count(*) FROM positions") == 0
+
+
+async def test_writer_stores_fires_from_stream_and_drops_bad_ones(redis, pool):
+    key = stream_key("fire")
+    await publish(redis, [fire(0), fire(1)])
+    bad = fire(2).to_fields()
+    await redis.xadd(key, bad | {"attrs": json.dumps({"frp": "hot"})})
+    await publish(redis, [fire(0)])  # re-delivered detection
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 4
+    async with pool.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM fire_detections") == 2
+    assert (await redis.xpending(key, GROUP))["pending"] == 0

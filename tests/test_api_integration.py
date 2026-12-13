@@ -221,3 +221,56 @@ async def test_stats_now_vessels_by_category(db_url):
         "by_cat": {"cargo": 2, "tanker": 1, "fishing": 1, "other": 1},
     }
     assert body["aircraft"] == 0
+
+
+def fire(
+    key: str, age_h: float, lon: float, lat: float, frp: float, sat: str = "N20"
+) -> Event:
+    t = NOW - timedelta(hours=age_h)
+    return Event(
+        source="firms", kind="fire", entity_id=key, observed_at=t, received_at=t,
+        lon=lon, lat=lat,
+        attrs={"frp": frp, "bright_ti4": 330.0, "confidence": "high", "satellite": sat,
+               "daynight": "N"},
+    )  # fmt: skip
+
+
+async def test_entity_fire_cell_with_detections(db_url):
+    fires = [
+        fire("a", 1, 10.01, 20.01, 5.0),
+        fire("b", 3, 10.03, 20.03, 30.0, sat="N21"),
+        fire("c", 2, 10.04, 20.04, 7.0),
+        fire("old", 30, 10.02, 20.02, 900.0),  # in the cell but older than 24 h
+        fire("next", 1, 10.06, 20.01, 1.0),  # the neighbouring cell 200:101
+    ]
+    await seed(db_url, fires)
+    app = make_app(db_url)
+    for f in fires:
+        if f.entity_id != "old":
+            app.state.live.apply(f)
+    with TestClient(app) as c:
+        body = c.get("/api/entity/fire/200:100").json()
+        assert c.get("/api/entity/fire/1:1").status_code == 404
+        assert c.get("/api/entity/fire/nonsense").status_code == 404
+    assert body["id"] == "200:100" and body["n"] == 3 and body["frp"] == 30.0
+    dets = body["detections"]
+    assert [d[3] for d in dets] == [5.0, 7.0, 30.0]  # newest first
+    assert dets[0][:2] == [10.01, 20.01]
+    assert dets[0][2] == pytest.approx((NOW - timedelta(hours=1)).timestamp())
+    assert dets[0][4:] == ["N20", "high"] and dets[2][4] == "N21"
+
+
+async def test_stats_now_fires(db_url):
+    app = make_app(db_url)
+    for f in [
+        fire("a", 1, 2.351, 48.851, 5.0), fire("b", 1, 2.352, 48.852, 5.0),  # one cell, Europe
+        fire("c", 1, 179.0, 30.0, 1.0),  # North Pacific
+        fire("d", 1, -60.0, -10.0, 1.0),  # Amazon: in no region
+    ]:  # fmt: skip
+        app.state.live.apply(f)
+    with TestClient(app) as c:
+        body = c.get("/api/stats/now").json()
+    assert body["fires"]["cells"] == 3
+    assert body["fires"]["detections_24h"] == 4
+    by = body["fires"]["by_region"]
+    assert by["Europe"] == 1 and by["North Pacific"] == 1 and sum(by.values()) == 2

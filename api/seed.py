@@ -9,7 +9,13 @@ from typing import Any
 
 import asyncpg
 
-from api.live_state import AIRCRAFT_TTL_S, EARTHQUAKE_TTL_S, VESSEL_TTL_S, LiveState
+from api.live_state import (
+    AIRCRAFT_TTL_S,
+    EARTHQUAKE_TTL_S,
+    FIRE_TTL_S,
+    VESSEL_TTL_S,
+    LiveState,
+)
 from shared.events import Event
 
 log = logging.getLogger("api.seed")
@@ -41,6 +47,14 @@ SELECT id, observed_at, updated_at, received_at,
        ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat,
        mag, mag_type, depth_km, place, url
 FROM earthquakes
+WHERE observed_at > $1
+"""
+
+# Every detection of the last 24 h, folded into cells by LiveState (same code as live).
+_FIRE_SQL = """
+SELECT key, observed_at, received_at,
+       ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat, frp
+FROM fire_detections
 WHERE observed_at > $1
 """
 
@@ -81,35 +95,55 @@ def _quake_event(r: Any) -> Event:
     )  # fmt: skip
 
 
+def _fire_event(r: Any) -> Event:
+    return Event(
+        source="firms", kind="fire", entity_id=r["key"], observed_at=r["observed_at"],
+        received_at=r["received_at"], lon=r["lon"], lat=r["lat"], attrs={"frp": r["frp"]},
+    )  # fmt: skip
+
+
 async def seed_live_state(
     database_url: str, live: LiveState, now: datetime | None = None
 ) -> dict[str, int]:
-    """Load the latest row per aircraft (last 15 min), vessels (30 min) and quakes (24 h).
+    """Load the latest row per aircraft (last 15 min), vessels (30 min) and quakes
+    (24 h), and every fire detection of the last 24 h.
 
     Never raises: if Postgres is unreachable or a query fails, log and leave state as is.
     """
     now = now or datetime.now(UTC)
-    loaded = {"aircraft": 0, "earthquake": 0, "vessel": 0}
+    loaded = {"aircraft": 0, "earthquake": 0, "vessel": 0, "fire": 0}
     try:
         conn = await asyncpg.connect(database_url, timeout=CONNECT_TIMEOUT_S)
     except Exception:
         log.exception("seed skipped, Postgres unreachable")
         return loaded
     try:
-        aircraft = await conn.fetch(
-            _AIRCRAFT_SQL, now - timedelta(seconds=AIRCRAFT_TTL_S)
-        )
-        quakes = await conn.fetch(_QUAKE_SQL, now - timedelta(seconds=EARTHQUAKE_TTL_S))
-        vessels = await conn.fetch(_VESSEL_SQL, now - timedelta(seconds=VESSEL_TTL_S))
-    except Exception:
-        log.exception("seed skipped, query failed")
-        return loaded
+        try:
+            aircraft = await conn.fetch(
+                _AIRCRAFT_SQL, now - timedelta(seconds=AIRCRAFT_TTL_S)
+            )
+            quakes = await conn.fetch(
+                _QUAKE_SQL, now - timedelta(seconds=EARTHQUAKE_TTL_S)
+            )
+            vessels = await conn.fetch(
+                _VESSEL_SQL, now - timedelta(seconds=VESSEL_TTL_S)
+            )
+        except Exception:
+            log.exception("seed skipped, query failed")
+            return loaded
+        try:
+            # On its own: on a first deploy the writer may not have made the table yet.
+            fires = await conn.fetch(_FIRE_SQL, now - timedelta(seconds=FIRE_TTL_S))
+        except Exception:
+            log.exception("fire seed skipped, query failed")
+            fires = []
     finally:
         await conn.close()
     for kind, rows, build in (
         ("aircraft", aircraft, _aircraft_event),
         ("earthquake", quakes, _quake_event),
         ("vessel", vessels, _vessel_event),
+        ("fire", fires, _fire_event),
     ):
         for r in rows:
             try:

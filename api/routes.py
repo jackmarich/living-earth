@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from api.fire_cells import cell_id
 from api.status import build_status
 
 router = APIRouter(prefix="/api")
@@ -18,6 +20,9 @@ TRACK_WINDOW = timedelta(hours=2)
 VESSEL_TRACK_WINDOW = timedelta(hours=6)
 _VESSEL_ATTRS = ("type", "class", "length", "beam", "nav_status", "upstream")
 HEALTH_TIMEOUT_S = 2.0
+FIRE_WINDOW = timedelta(hours=24)
+FIRE_DETECTIONS_MAX = 200
+_CELL_RE = re.compile(r"^-?\d{1,4}:-?\d{1,4}$")
 
 _TRACK_SQL = """
 SELECT ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat, observed_at
@@ -35,6 +40,17 @@ _QUAKE_SQL = """
 SELECT id, ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat, mag, mag_type,
        depth_km, place, url, observed_at, updated_at
 FROM earthquakes WHERE id = $1
+"""
+
+# The cell's box (a hair wider, so float edges are never missed); rows are then
+# matched to the cell with the same cell_id() the live state uses.
+_FIRE_SQL = """
+SELECT ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat, observed_at, frp,
+       satellite, confidence
+FROM fire_detections
+WHERE observed_at > $1 AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)::geography
+ORDER BY observed_at DESC
+LIMIT $6
 """
 
 
@@ -95,6 +111,37 @@ async def earthquake(quake_id: str, request: Request) -> dict[str, Any]:
         "mag_type": r["mag_type"], "depth_km": r["depth_km"], "place": r["place"],
         "url": r["url"], "t": _epoch(r["observed_at"]), "updated": _epoch(r["updated_at"]),
     }  # fmt: skip
+
+
+def _detection(p: Any) -> list[Any]:
+    frp = None if p["frp"] is None else round(p["frp"], 2)
+    return [
+        p["lon"], p["lat"], _epoch(p["observed_at"]), frp, p["satellite"], p["confidence"],
+    ]  # fmt: skip
+
+
+@router.get("/entity/fire/{cid}")
+async def fire(cid: str, request: Request) -> dict[str, Any]:
+    """A fire cell's live row plus its newest detections of the last 24 h:
+    `[lon, lat, epoch, frp, satellite, confidence]`, newest first."""
+    row = request.app.state.live.get("fire", cid) if _CELL_RE.match(cid) else None
+    if row is None:
+        raise HTTPException(404, "unknown fire cell")
+    i, j = (int(p) for p in cid.split(":"))
+    pad = 0.051
+    lon0, lon1 = max(-180.0, j / 10 - pad), min(180.0, j / 10 + pad)
+    lat0, lat1 = max(-90.0, i / 10 - pad), min(90.0, i / 10 + pad)
+    since = datetime.now(UTC) - FIRE_WINDOW
+    try:
+        pts = await request.app.state.db.fetch(
+            _FIRE_SQL, since, lon0, lat0, lon1, lat1, 2 * FIRE_DETECTIONS_MAX
+        )
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "database unavailable") from None
+    row["detections"] = [
+        _detection(p) for p in pts if cell_id(p["lat"], p["lon"]) == cid
+    ][:FIRE_DETECTIONS_MAX]
+    return row
 
 
 @router.get("/stats/now")

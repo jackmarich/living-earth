@@ -195,3 +195,20 @@ def test_status_is_cached_briefly(app):
         assert c.get("/api/status").json()["events_total"] == 1  # cached
         app.state.status_cache.expire()
         assert c.get("/api/status").json()["events_total"] == 2
+
+
+def test_stats_now_fires_without_db():
+    from api.live_state import LiveState
+
+    live = LiveState()
+    body = RightNow(live).compute()
+    assert body["fires"] == {
+        "cells": 0, "detections_24h": 0, "by_region": {name: 0 for name, _ in load_regions()},
+    }  # fmt: skip
+    t = NOW - timedelta(hours=1)
+    live.apply(Event(
+        source="firms", kind="fire", entity_id="k", observed_at=t, received_at=t,
+        lon=2.35, lat=48.85, attrs={"frp": 3.0},
+    ))  # fmt: skip
+    rn = RightNow(live)
+    assert rn.compute()["fires"]["by_region"]["Europe"] == 1

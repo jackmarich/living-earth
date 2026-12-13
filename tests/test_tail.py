@@ -96,3 +96,9 @@ async def test_tail_restarts_with_backoff_and_flags_health():
         assert health.last_error and "redis down" in health.last_error
     finally:
         task.cancel()
+
+
+def test_fires_are_tailed_and_written():
+    from writer.main import STREAMS as WRITER_STREAMS
+
+    assert "events:fire" in STREAMS and "events:fire" in WRITER_STREAMS

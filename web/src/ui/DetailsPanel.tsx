@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { LiveRow } from '../live/protocol'
-import { VESSEL_CAT_LABEL, altitudeColor, depthColor, vesselColor, type VesselCat } from '../layers/colors'
+import { VESSEL_CAT_LABEL, altitudeColor, depthColor, fireColor, vesselColor, type VesselCat } from '../layers/colors'
 import { DASH, fmtAgo, fmtFeet, fmtHeading, fmtKnots } from './format'
 import { icaoCountry } from './icaoCountry'
 import { fetchRoute, routeCallsign, routeFits, type Airport, type FlightRoute } from './route'
 import { fetchVesselInfo, flagName, navStatusText, type VesselInfo } from './vesselInfo'
+import { fireSatellites, type FireDetection } from './fireInfo'
 
-export type Selection = { kind: 'aircraft' | 'earthquake' | 'vessel'; id: string }
+export type Selection = { kind: 'aircraft' | 'earthquake' | 'vessel' | 'fire'; id: string }
 
 export interface AircraftDetails {
   id: string
@@ -42,9 +43,27 @@ export interface VesselDetails {
   }
 }
 
-export type EntityDetails = AircraftDetails | QuakeDetails | VesselDetails
+export interface FireDetails {
+  /** The 0.1° cell, "round(lat*10):round(lon*10)". */
+  id: string
+  lon: number
+  lat: number
+  frp: number | null
+  n: number
+  t: number
+  t0: number
+  /** Up to 200 detections of the last 24 h, newest first. */
+  detections: FireDetection[]
+}
 
-const TITLES: Record<Selection['kind'], string> = { aircraft: 'Aircraft', earthquake: 'Earthquake', vessel: 'Ship' }
+export type EntityDetails = AircraftDetails | QuakeDetails | VesselDetails | FireDetails
+
+const TITLES: Record<Selection['kind'], string> = {
+  aircraft: 'Aircraft',
+  earthquake: 'Earthquake',
+  vessel: 'Ship',
+  fire: 'Fire activity',
+}
 
 export interface QuakeDetails {
   id: string
@@ -105,6 +124,8 @@ export function DetailsPanel({
         <AircraftBody id={selection.id} live={live} details={details as AircraftDetails | null} nowSec={nowSec} />
       ) : selection.kind === 'vessel' ? (
         <VesselBody id={selection.id} live={live} details={details as VesselDetails | null} nowSec={nowSec} />
+      ) : selection.kind === 'fire' ? (
+        <FireBody live={live} details={details as FireDetails | null} nowSec={nowSec} />
       ) : (
         <QuakeBody live={live} details={details as QuakeDetails | null} nowSec={nowSec} />
       )}
@@ -326,6 +347,37 @@ function QuakeBody({ live, details, nowSec }: { live: LiveRow | null; details: Q
           USGS event page ↗
         </a>
       )}
+    </>
+  )
+}
+
+function FireBody({ live, details, nowSec }: { live: LiveRow | null; details: FireDetails | null; nowSec: number }) {
+  const src = live ?? (details as unknown as LiveRow | null)
+  const frp = num(src?.frp)
+  const n = num(src?.n)
+  const t = num(src?.t)
+  const t0 = num(src?.t0)
+  return (
+    <>
+      <div className="title">
+        <span className="swatch" style={{ background: rgb(fireColor(frp)) }} />
+        <span className="mono big">{n == null ? DASH : `${n} detection${n === 1 ? '' : 's'}`}</span>
+      </div>
+      <dl className="kvs">
+        <Row k="Max FRP" v={frp == null ? DASH : `${frp.toFixed(1)} MW`} />
+        <Row k="First seen" v={t0 == null ? DASH : fmtAgo(nowSec - t0)} />
+        <Row k="Last seen" v={t == null ? DASH : fmtAgo(nowSec - t)} />
+        <Row k="Satellites" v={details ? (fireSatellites(details.detections) ?? DASH) : '…'} />
+        <Row k="Position" v={coord(num(src?.lat), num(src?.lon))} />
+      </dl>
+      {!live && <p className="dim small">No longer in the live view.</p>}
+      <p className="dim small">Satellite hotspots; can include gas flares and industrial heat.</p>
+      <p className="dim small route-note">
+        Fire data:{' '}
+        <a href="https://firms.modaps.eosdis.nasa.gov" target="_blank" rel="noreferrer">
+          NASA FIRMS
+        </a>
+      </p>
     </>
   )
 }

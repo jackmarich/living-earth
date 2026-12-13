@@ -1,4 +1,4 @@
-import { VESSEL_CATS, VESSEL_CAT_LABEL, vesselColor } from '../layers/colors'
+import { VESSEL_CATS, VESSEL_CAT_LABEL, fireColor, vesselColor } from '../layers/colors'
 import { fmtAgo, fmtCount } from './format'
 import { usePoll } from './usePoll'
 
@@ -9,7 +9,12 @@ export interface StatsNow {
   regions: { name: string; aircraft: number }[]
   /** Live ships, total and by category (`shared/ais.py` categories). */
   vessels?: { total: number; by_cat: Partial<Record<string, number>> }
+  /** Live fire cells (0.1°, last 24 h), their detections, and cells by region. */
+  fires?: { cells: number; detections_24h: number; by_region: Record<string, number> }
 }
+
+/** Bar color for fire regions: the orange of a 10 MW fire. */
+const FIRE_BAR = `rgb(${fireColor(10).join(' ')} / 0.75)`
 
 export const STATS_POLL_MS = 10_000
 
@@ -29,6 +34,10 @@ export function RightNowPanel({
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1])
   const topCat = Math.max(1, ...shipCats.map(([, n]) => n))
+  const fireRegions = Object.entries(data?.fires?.by_region ?? {})
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+  const topFire = Math.max(1, ...fireRegions.map(([, n]) => n))
   return (
     <section className="panel rightnow" aria-label="Right now">
       <h2 className="label">
@@ -46,6 +55,10 @@ export function RightNowPanel({
         <div>
           <dt>Ships tracked</dt>
           <dd className="mono big">{fmtCount(data?.vessels?.total)}</dd>
+        </div>
+        <div>
+          <dt title="0.1° cells with a satellite fire detection in the last 24 h">Fire cells · 24 h</dt>
+          <dd className="mono big">{fmtCount(data?.fires?.cells)}</dd>
         </div>
       </dl>
       {big && (
@@ -67,6 +80,22 @@ export function RightNowPanel({
                 <span className="rname">{VESSEL_CAT_LABEL[cat]}</span>
                 <span className="rbar" aria-hidden="true">
                   <i style={{ width: `${(n / topCat) * 100}%`, background: `rgb(${vesselColor(cat).join(' ')} / 0.75)` }} />
+                </span>
+                <span className="mono rnum">{fmtCount(n)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {fireRegions.length > 0 && (
+        <div className="regions">
+          <span className="label">Active fire cells by region</span>
+          <ul>
+            {fireRegions.map(([name, n]) => (
+              <li key={name}>
+                <span className="rname">{name}</span>
+                <span className="rbar" aria-hidden="true">
+                  <i style={{ width: `${(n / topFire) * 100}%`, background: FIRE_BAR }} />
                 </span>
                 <span className="mono rnum">{fmtCount(n)}</span>
               </li>

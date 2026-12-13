@@ -179,3 +179,38 @@ export const VESSEL_LEGEND: { cats: VesselCat[]; label: string; css: string }[] 
   })),
   { cats: ['tug', 'other'], label: 'Tug / other', css: `rgb(${SHIP_GREY.join(' ')})` },
 ]
+
+// --- fires ---------------------------------------------------------------------
+
+/** FRP (MW, max of the cell) on a log scale: 1, 10, 100, 1000 MW. */
+const FIRE_STOPS_MW: [mw: number, color: RGB][] = [
+  [1, [255, 224, 72]], // yellow
+  [10, [255, 140, 32]], // orange
+  [100, [230, 40, 30]], // red
+  [1000, [255, 246, 228]], // white-hot
+]
+const FIRE = ramp(FIRE_STOPS_MW.map(([mw, c]) => [Math.log10(mw), c] as Stop))
+
+/** Legend stops in MW (place them on a log axis). */
+export const FIRE_LEGEND = FIRE_STOPS_MW.map(([v, c]) => [v, `rgb(${c.join(' ')})`] as const)
+
+/** Max FRP (MW) to color. Unknown FRP is drawn as the coolest color. */
+export function fireColor(frpMw: number | null): RGB {
+  const v = frpMw == null || !Number.isFinite(frpMw) || frpMw <= 0 ? 0 : Math.log10(frpMw)
+  return sample(FIRE, v)
+}
+
+export const FIRE_MIN_RADIUS_PX = 2
+export const FIRE_MAX_RADIUS_PX = 9
+
+/** Cell radius (px) from its detection count: 2 px for one, +1.75 px per doubling, at most 9. */
+export function fireRadiusPx(n: number | null): number {
+  const k = n == null || !Number.isFinite(n) ? 1 : Math.max(1, n)
+  return Math.min(FIRE_MAX_RADIUS_PX, FIRE_MIN_RADIUS_PX + 1.75 * Math.log2(k))
+}
+
+/** Cell opacity from the age (s) of its newest detection: 1 at 0 h, linear to 0.25 at 24 h. */
+export function fireOpacity(ageSec: number): number {
+  if (!Number.isFinite(ageSec)) return 0.25
+  return 1 - 0.75 * Math.min(1, Math.max(0, ageSec) / DAY)
+}

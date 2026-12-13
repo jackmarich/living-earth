@@ -36,6 +36,29 @@ WHERE earthquakes.updated_at IS NULL
 """
 
 
+# Staged with COPY, then inserted; a detection already stored is skipped.
+_FIRE_COLUMNS = [
+    "observed_at", "received_at", "lon", "lat", "frp", "bright_ti4", "confidence",
+    "satellite", "daynight", "key",
+]  # fmt: skip
+_INSERT_FIRES = """
+INSERT INTO fire_detections
+    (observed_at, received_at, geom, frp, bright_ti4, confidence, satellite, daynight, key)
+SELECT observed_at, received_at, ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography,
+       frp, bright_ti4, confidence, satellite, daynight, key
+FROM _fire_stage
+ON CONFLICT (key, observed_at) DO NOTHING
+"""
+
+
+def _fire_row(e: Event) -> tuple[Any, ...]:
+    a = e.attrs
+    return (
+        e.observed_at, e.received_at, e.lon, e.lat, a.get("frp"), a.get("bright_ti4"),
+        a.get("confidence"), a.get("satellite"), a.get("daynight"), e.entity_id,
+    )  # fmt: skip
+
+
 def _updated_at(e: Event) -> datetime:
     raw = e.attrs.get("updated")
     return datetime.fromisoformat(raw) if raw else e.observed_at
@@ -51,9 +74,11 @@ def _quake_row(e: Event) -> tuple[Any, ...]:
 
 
 async def store_events(conn: Any, events: list[Event]) -> None:
-    """Aircraft and vessels go to `positions` (bulk COPY); earthquakes are upserted."""
+    """Aircraft and vessels go to `positions` (bulk COPY); earthquakes are upserted;
+    fire detections go to `fire_detections` (bulk COPY, duplicates skipped)."""
     aircraft = [e for e in events if e.kind in _POSITION_KINDS]
     quakes = [e for e in events if e.kind == "earthquake"]
+    fires = [e for e in events if e.kind == "fire"]
 
     async with conn.transaction():
         if aircraft:
@@ -85,6 +110,18 @@ async def store_events(conn: Any, events: list[Event]) -> None:
             # A batch may hold several revisions of one id; apply them oldest first.
             quakes.sort(key=_updated_at)
             await conn.executemany(_UPSERT_QUAKE, [_quake_row(e) for e in quakes])
+        if fires:
+            await conn.execute(
+                "CREATE TEMP TABLE _fire_stage (observed_at timestamptz, "
+                "received_at timestamptz, lon float8, lat float8, frp real, bright_ti4 real, "
+                "confidence text, satellite text, daynight text, key text) ON COMMIT DROP"
+            )
+            await conn.copy_records_to_table(
+                "_fire_stage",
+                columns=_FIRE_COLUMNS,
+                records=[_fire_row(e) for e in fires],
+            )
+            await conn.execute(_INSERT_FIRES)
 
 
 async def store_fetches(conn: Any, records: list[FetchRecord]) -> None:

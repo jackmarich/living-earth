@@ -30,6 +30,7 @@ STREAMS = [
     stream_key("aircraft"),
     stream_key("earthquake"),
     stream_key("vessel"),
+    stream_key("fire"),
     FETCH_STREAM,
 ]
 
@@ -71,6 +72,13 @@ def _parse_event(fields: dict[Any, Any]) -> Event:
             if attrs.get(name) is not None and not _is_num(attrs[name]):
                 raise TypeError(f"{name} is not a number")
         for name in ("place", "url", "magType"):
+            if attrs.get(name) is not None and not isinstance(attrs[name], str):
+                raise TypeError(f"{name} is not a string")
+    elif e.kind == "fire":
+        for name in ("frp", "bright_ti4"):
+            if attrs.get(name) is not None and not _is_num(attrs[name]):
+                raise TypeError(f"{name} is not a number")
+        for name in ("confidence", "satellite", "daynight"):
             if attrs.get(name) is not None and not isinstance(attrs[name], str):
                 raise TypeError(f"{name} is not a string")
     return replace(e, entity_id=_strip_nul(e.entity_id), attrs=attrs)

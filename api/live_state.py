@@ -7,6 +7,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from api.fire_cells import FireCells
 from shared.ais import ship_category
 from shared.events import Event
 
@@ -14,11 +15,14 @@ FIELDS: dict[str, list[str]] = {
     "aircraft": ["id", "lon", "lat", "alt_m", "speed_ms", "heading_deg", "t", "callsign", "on_ground"],
     "earthquake": ["id", "lon", "lat", "mag", "depth_km", "t", "place"],
     "vessel": ["id", "lon", "lat", "speed_ms", "heading_deg", "t", "name", "cat", "flag"],
+    # One row per 0.1° cell: centroid, max FRP (MW), detections, newest and oldest epochs.
+    "fire": ["id", "lon", "lat", "frp", "n", "t", "t0"],
 }  # fmt: skip
 
 AIRCRAFT_TTL_S = 900.0
 EARTHQUAKE_TTL_S = 24 * 3600.0
 VESSEL_TTL_S = 1800.0
+FIRE_TTL_S = 24 * 3600.0  # a detection counts in its cell for 24 h
 
 
 def _num(v: Any, digits: int) -> float | None:
@@ -83,6 +87,8 @@ class LiveState:
         self._seen: dict[str, dict[str, float]] = {k: {} for k in FIELDS}
         self._upsert: dict[str, set[str]] = {k: set() for k in FIELDS}
         self._remove: dict[str, set[str]] = {k: set() for k in FIELDS}
+        # Fires aggregate many detections into one row per cell (see fire_cells.py).
+        self._fires = FireCells()
 
     def apply(self, e: Event) -> None:
         kind = e.kind
@@ -92,6 +98,9 @@ class LiveState:
             math.isfinite(e.lon) and math.isfinite(e.lat)
             and -180 <= e.lon <= 180 and -90 <= e.lat <= 90
         ):  # fmt: skip
+            return
+        if kind == "fire":
+            self._apply_fire(e)
             return
         observed = e.observed_at.timestamp()
         version = observed
@@ -107,8 +116,26 @@ class LiveState:
         self._upsert[kind].add(eid)
         self._remove[kind].discard(eid)
 
+    def _apply_fire(self, e: Event) -> None:
+        frp = _num(e.attrs.get("frp"), 2)
+        cid = self._fires.add(e.entity_id, e.observed_at.timestamp(), e.lon, e.lat, frp)
+        if cid is not None:
+            self._set_fire_row(cid)
+
+    def _set_fire_row(self, cid: str) -> None:
+        self._rows["fire"][cid] = self._fires.row(cid)
+        self._upsert["fire"].add(cid)
+        self._remove["fire"].discard(cid)
+
     def expire(self, now: datetime) -> None:
         t = now.astimezone(UTC).timestamp()
+        changed, emptied = self._fires.prune(t - FIRE_TTL_S)
+        for cid in changed:
+            self._set_fire_row(cid)
+        for cid in emptied:
+            del self._rows["fire"][cid]
+            self._upsert["fire"].discard(cid)
+            self._remove["fire"].add(cid)
         for kind, ttl in (
             ("aircraft", AIRCRAFT_TTL_S),
             ("earthquake", EARTHQUAKE_TTL_S),
