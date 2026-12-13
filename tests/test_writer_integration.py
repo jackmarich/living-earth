@@ -1,0 +1,197 @@
+"""Writer integration tests. Need `docker compose -f infra/docker-compose.dev.yml up -d`."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import asyncpg
+import pytest
+import pytest_asyncio
+import redis.asyncio as aioredis
+
+from shared.events import Event
+from shared.streams import FETCH_STREAM, FetchRecord, publish, stream_key
+from writer.main import GROUP, Writer
+from writer.migrate import migrate
+from writer.store import store_events, store_fetches
+
+pytestmark = pytest.mark.integration
+
+ADMIN_URL = os.environ.get(
+    "DATABASE_URL", "postgresql://living:living@localhost:5432/living"
+)
+# Tests flush this Redis db, so it is never the dev default (db 0).
+TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+T0 = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+
+
+@pytest_asyncio.fixture
+async def db_url():
+    """A fresh database per test, dropped afterwards."""
+    name = f"living_test_{uuid.uuid4().hex[:8]}"
+    admin = await asyncpg.connect(ADMIN_URL)
+    await admin.execute(f'CREATE DATABASE "{name}"')
+    try:
+        yield ADMIN_URL.rsplit("/", 1)[0] + "/" + name
+    finally:
+        await admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+        await admin.close()
+
+
+@pytest_asyncio.fixture
+async def conn(db_url):
+    c = await asyncpg.connect(db_url)
+    await migrate(c)
+    yield c
+    await c.close()
+
+
+@pytest_asyncio.fixture
+async def pool(db_url, conn):  # conn ensures the schema exists
+    p = await asyncpg.create_pool(db_url, min_size=1, max_size=3)
+    yield p
+    await p.close()
+
+
+@pytest_asyncio.fixture
+async def redis():
+    r = aioredis.from_url(TEST_REDIS_URL)
+    await r.flushdb()
+    yield r
+    await r.flushdb()
+    await r.aclose()
+
+
+def plane(i: int, lon: float = 10.0, lat: float = 50.0) -> Event:
+    return Event(
+        source="adsbfi", kind="aircraft", entity_id=f"abc{i:03d}",
+        observed_at=T0 + timedelta(seconds=i), received_at=T0 + timedelta(seconds=i + 1),
+        lon=lon + i, lat=lat - i, alt_m=10000.0, speed_ms=200.0, heading_deg=90.0,
+        attrs={"callsign": f"TST{i}"},
+    )  # fmt: skip
+
+
+def quake(mag: float, updated: datetime, eid: str = "us7000test") -> Event:
+    return Event(
+        source="usgs", kind="earthquake", entity_id=eid, observed_at=T0, received_at=T0,
+        lon=-120.5, lat=35.25,
+        attrs={"mag": mag, "place": "Somewhere", "depth_km": 8.0, "url": "http://x",
+               "updated": updated.isoformat(), "magType": "ml"},
+    )  # fmt: skip
+
+
+async def test_migrate_idempotent(db_url):
+    c = await asyncpg.connect(db_url)
+    try:
+        assert await migrate(c) == ["001_init"]
+        assert await migrate(c) == []
+    finally:
+        await c.close()
+
+
+async def test_store_aircraft_rows(conn):
+    await store_events(conn, [plane(0), plane(1), plane(2)])
+    rows = await conn.fetch(
+        "SELECT entity_id, ST_X(geom::geometry) AS x, ST_Y(geom::geometry) AS y, attrs "
+        "FROM positions ORDER BY entity_id"
+    )
+    assert [(r["entity_id"], r["x"], r["y"]) for r in rows] == [
+        ("abc000", 10.0, 50.0), ("abc001", 11.0, 49.0), ("abc002", 12.0, 48.0),
+    ]  # fmt: skip
+    assert rows[0]["attrs"] == '{"callsign": "TST0"}'
+
+
+async def test_earthquake_upsert_updates_in_place(conn):
+    await store_events(conn, [quake(4.1, T0)])
+    await store_events(conn, [quake(4.6, T0 + timedelta(minutes=5))])
+    rows = await conn.fetch("SELECT mag, mag_type, updated_at FROM earthquakes")
+    assert len(rows) == 1
+    assert rows[0]["mag"] == pytest.approx(4.6)
+    assert rows[0]["updated_at"] == T0 + timedelta(minutes=5)
+
+
+async def test_earthquake_older_update_ignored(conn):
+    await store_events(conn, [quake(4.6, T0 + timedelta(minutes=5))])
+    await store_events(conn, [quake(4.1, T0)])
+    rows = await conn.fetch("SELECT mag FROM earthquakes")
+    assert len(rows) == 1 and rows[0]["mag"] == pytest.approx(4.6)
+
+
+async def test_store_fetches(conn):
+    rec = FetchRecord("adsbfi", T0, False, "upstream", "HTTP 503", 0, 120, None)
+    await store_fetches(conn, [rec])
+    row = await conn.fetchrow("SELECT * FROM fetches")
+    assert (row["source"], row["ok"], row["cause"], row["lag_s"]) == (
+        "adsbfi",
+        False,
+        "upstream",
+        None,
+    )
+
+
+async def test_writer_acks_after_commit(redis, pool):
+    await publish(redis, [plane(i) for i in range(10)])
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 10
+    async with pool.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM positions") == 10
+    assert (await redis.xpending(stream_key("aircraft"), GROUP))["pending"] == 0
+
+
+async def test_writer_recovers_pending(redis, pool):
+    await publish(redis, [plane(i) for i in range(10)])
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    # Simulated crash: entries delivered to the consumer but never acked or stored.
+    await redis.xreadgroup(GROUP, w.consumer, {stream_key("aircraft"): ">"}, count=100)
+    assert (await redis.xpending(stream_key("aircraft"), GROUP))["pending"] == 10
+
+    restarted = Writer(redis, pool)
+    await restarted.ensure_groups()
+    assert await restarted.recover() == 10
+    assert await restarted.run_once(block_ms=100) == 0
+    async with pool.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM positions") == 10
+    assert (await redis.xpending(stream_key("aircraft"), GROUP))["pending"] == 0
+
+
+async def test_writer_leaves_entries_pending_when_db_fails(redis, pool):
+    await publish(redis, [plane(0)])
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    async with pool.acquire() as c:
+        await c.execute("ALTER TABLE positions RENAME TO positions_gone")
+    with pytest.raises(asyncpg.PostgresError):
+        await w.run_once(block_ms=200)
+    assert (await redis.xpending(stream_key("aircraft"), GROUP))["pending"] == 1
+    async with pool.acquire() as c:
+        await c.execute("ALTER TABLE positions_gone RENAME TO positions")
+    assert await w.recover() == 1
+    assert (await redis.xpending(stream_key("aircraft"), GROUP))["pending"] == 0
+
+
+async def test_malformed_entry_is_acked_and_does_not_block(redis, pool):
+    key = stream_key("aircraft")
+    await redis.xadd(key, {"garbage": "1"})  # missing fields
+    bad_pos = plane(1).to_fields() | {"lat": "999.0"}
+    await redis.xadd(key, bad_pos)
+    await publish(redis, [plane(2), plane(3)])
+    await redis.xadd(FETCH_STREAM, {"source": "adsbfi"})  # malformed fetch record
+    await redis.xadd(
+        FETCH_STREAM, FetchRecord("usgs", T0, True, "ok", "", 5, 80, 1.5).to_fields()
+    )
+
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 6
+    async with pool.acquire() as c:
+        ids = [
+            r[0] for r in await c.fetch("SELECT entity_id FROM positions ORDER BY 1")
+        ]
+        assert ids == ["abc002", "abc003"]
+        assert await c.fetchval("SELECT count(*) FROM fetches") == 1
+    for k in (key, FETCH_STREAM):
+        assert (await redis.xpending(k, GROUP))["pending"] == 0

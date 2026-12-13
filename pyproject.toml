@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "living-earth"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["redis>=5", "httpx"]
+dependencies = ["redis>=5", "httpx", "asyncpg"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "fakeredis", "respx", "ruff"]
@@ -17,6 +17,7 @@ packages = ["shared", "collectors", "writer", "api"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-m 'not integration'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["integration: needs Docker services (Redis, Postgres)"]
