@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
@@ -11,6 +14,7 @@ import pytest
 import pytest_asyncio
 import redis.asyncio as aioredis
 
+import writer.main as writer_main
 from shared.events import Event
 from shared.streams import FETCH_STREAM, FetchRecord, publish, stream_key
 from writer.main import GROUP, Writer
@@ -195,3 +199,84 @@ async def test_malformed_entry_is_acked_and_does_not_block(redis, pool):
         assert await c.fetchval("SELECT count(*) FROM fetches") == 1
     for k in (key, FETCH_STREAM):
         assert (await redis.xpending(k, GROUP))["pending"] == 0
+
+
+async def test_nul_byte_in_attrs_is_stripped_and_stored(redis, pool):
+    e = plane(1)
+    e = replace(e, entity_id="zz\x00c1", attrs={"callsign": "AB\x00C", "n": ["x\x00y"]})
+    await publish(redis, [e, plane(2)])
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 2
+    async with pool.acquire() as c:
+        rows = await c.fetch("SELECT entity_id, attrs FROM positions ORDER BY 1 DESC")
+    assert rows[0]["entity_id"] == "zzc1"
+    assert json.loads(rows[0]["attrs"]) == {"callsign": "ABC", "n": ["xy"]}
+    assert len(rows) == 2
+    assert (await redis.xpending(stream_key("aircraft"), GROUP))["pending"] == 0
+
+
+async def test_bad_earthquake_fields_are_dropped_at_parse(redis, pool):
+    key = stream_key("earthquake")
+    base = quake(4.0, T0, "good").to_fields()
+    for bad in (
+        {"updated": "not-a-date", "mag": 1},
+        {"updated": "2026-12-12T12:00:00", "mag": 1},  # naive
+        {"updated": T0.isoformat(), "mag": "big"},
+    ):
+        attrs = json.loads(base["attrs"]) | bad
+        await redis.xadd(key, base | {"entity_id": "bad", "attrs": json.dumps(attrs)})
+    await redis.xadd(key, base | {"attrs": "[1, 2]"})  # valid JSON, not an object
+    await redis.xadd(key, base)
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 5
+    async with pool.acquire() as c:
+        assert [r[0] for r in await c.fetch("SELECT id FROM earthquakes")] == ["good"]
+    assert (await redis.xpending(key, GROUP))["pending"] == 0
+
+
+async def test_data_error_on_one_entry_is_isolated(redis, pool, monkeypatch):
+    real = writer_main.store_events
+
+    async def flaky(conn, events):
+        if any(e.entity_id == "abc002" for e in events):
+            raise asyncpg.DataError("forced")
+        await real(conn, events)
+
+    monkeypatch.setattr(writer_main, "store_events", flaky)
+    await publish(redis, [plane(i) for i in range(5)])
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 5
+    async with pool.acquire() as c:
+        ids = [
+            r[0] for r in await c.fetch("SELECT entity_id FROM positions ORDER BY 1")
+        ]
+    assert ids == ["abc000", "abc001", "abc003", "abc004"]
+    assert (await redis.xpending(stream_key("aircraft"), GROUP))["pending"] == 0
+
+
+async def test_writer_resumes_after_group_loss(redis, pool):
+    stop = asyncio.Event()
+    w = Writer(redis, pool)
+    task = asyncio.create_task(w.run(stop))
+    try:
+        await publish(redis, [plane(0)])
+        await _wait_rows(pool, 1)
+        await redis.flushdb()  # simulates Redis restarting without persistence
+        await publish(redis, [plane(1)])
+        await _wait_rows(pool, 2)
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 10)
+
+
+async def _wait_rows(pool, n, timeout=10.0):
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        async with pool.acquire() as c:
+            if await c.fetchval("SELECT count(*) FROM positions") >= n:
+                return
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"expected {n} rows")

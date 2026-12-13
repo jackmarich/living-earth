@@ -7,6 +7,8 @@ import logging
 import math
 import os
 import signal
+from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 import asyncpg
@@ -29,12 +31,51 @@ DEFAULT_DATABASE_URL = "postgresql://living:living@localhost:5432/living"
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 
 
+def _strip_nul(v: Any) -> Any:
+    """Postgres text/jsonb cannot hold NUL; remove it from every string, recursively."""
+    if isinstance(v, str):
+        return v.replace("\x00", "")
+    if isinstance(v, dict):
+        return {_strip_nul(k): _strip_nul(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_strip_nul(x) for x in v]
+    return v
+
+
+def _is_num(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
 def _parse_event(fields: dict[Any, Any]) -> Event:
     e = Event.from_fields(fields)
     if not (math.isfinite(e.lon) and math.isfinite(e.lat) and -180 <= e.lon <= 180
             and -90 <= e.lat <= 90):  # fmt: skip
         raise ValueError(f"position out of range: {e.lon}, {e.lat}")
-    return e
+    if not isinstance(e.attrs, dict):
+        raise TypeError("attrs is not an object")
+    attrs = _strip_nul(e.attrs)
+    if e.kind == "earthquake":
+        updated = attrs.get("updated")
+        if updated is not None:
+            if not isinstance(updated, str):
+                raise TypeError("updated is not a string")
+            if datetime.fromisoformat(updated).tzinfo is None:
+                raise ValueError("updated is not timezone-aware")
+        for name in ("mag", "depth_km"):
+            if attrs.get(name) is not None and not _is_num(attrs[name]):
+                raise TypeError(f"{name} is not a number")
+        for name in ("place", "url", "magType"):
+            if attrs.get(name) is not None and not isinstance(attrs[name], str):
+                raise TypeError(f"{name} is not a string")
+    return replace(e, entity_id=_strip_nul(e.entity_id), attrs=attrs)
+
+
+_DATA_ERRORS = (
+    asyncpg.DataError,
+    asyncpg.UntranslatableCharacterError,
+    ValueError,
+    TypeError,
+)
 
 
 class Writer:
@@ -75,37 +116,63 @@ class Writer:
         return await self._handle(resp)
 
     async def _handle(self, resp: Any) -> int:
-        events: list[Event] = []
-        fetches: list[FetchRecord] = []
-        ids: dict[str, list[Any]] = {}
+        # (stream key, entry id, parsed object or None for a dropped entry)
+        items: list[tuple[str, Any, Any]] = []
         for stream, entries in resp or []:
             key = stream.decode() if isinstance(stream, bytes) else stream
             for entry_id, fields in entries:
-                ids.setdefault(key, []).append(entry_id)
                 try:
                     if key == FETCH_STREAM:
-                        fetches.append(FetchRecord.from_fields(fields))
+                        obj: Any = FetchRecord.from_fields(fields)
+                        obj.detail = _strip_nul(obj.detail)
                     else:
-                        events.append(_parse_event(fields))
+                        obj = _parse_event(fields)
                 except Exception:
-                    # Poison entry: never let it stall the stream. It stays acked-and-dropped.
+                    # Poison entry: never let it stall the stream. It is acked and dropped.
                     log.exception("dropping malformed entry %s on %s", entry_id, key)
-        if not ids:
+                    obj = None
+                items.append((key, entry_id, obj))
+        if not items:
             return 0
+
+        ack: list[tuple[str, Any]] = [(k, i) for k, i, o in items if o is None]
+        live = [(k, i, o) for k, i, o in items if o is not None]
+        try:
+            await self._store(live)
+            ack += [(k, i) for k, i, _ in live]
+        except _DATA_ERRORS:
+            # Something in this batch is unstorable. Isolate it entry by entry; a
+            # connection or other operational error still propagates (not acked).
+            log.exception("batch failed with a data error; retrying entry by entry")
+            for k, i, o in live:
+                try:
+                    await self._store([(k, i, o)])
+                except _DATA_ERRORS:
+                    log.exception("dropping unstorable entry %s on %s", i, k)
+                ack.append((k, i))
+
+        # Ack only after the DB commit. A transient failure above leaves entries pending.
+        by_key: dict[str, list[Any]] = {}
+        for k, i in ack:
+            by_key.setdefault(k, []).append(i)
+        for k, entry_ids in by_key.items():
+            await self.redis.xack(k, GROUP, *entry_ids)
+        return len(items)
+
+    async def _store(self, live: list[tuple[str, Any, Any]]) -> None:
+        events = [o for _, _, o in live if isinstance(o, Event)]
+        fetches = [o for _, _, o in live if isinstance(o, FetchRecord)]
         async with self.pool.acquire() as conn, conn.transaction():
             await store_events(conn, events)
             await store_fetches(conn, fetches)
-        # Ack only after the DB commit. A failure above leaves entries pending.
-        for key, entry_ids in ids.items():
-            await self.redis.xack(key, GROUP, *entry_ids)
-        return sum(len(v) for v in ids.values())
 
     async def run(self, stop: asyncio.Event) -> None:
-        await self.ensure_groups()
         needs_recovery = True
         while not stop.is_set():
             try:
                 if needs_recovery:
+                    # Also re-creates groups lost to a Redis restart or deleted stream.
+                    await self.ensure_groups()
                     await self.recover()
                     needs_recovery = False
                 await self.run_once()
