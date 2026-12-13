@@ -1,0 +1,250 @@
+{
+ "type": "FeatureCollection",
+ "comment": "approximate regions drawn for Living Earth",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "North America"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -125,
+       15
+      ],
+      [
+       -82,
+       15
+      ],
+      [
+       -60,
+       45
+      ],
+      [
+       -60,
+       70
+      ],
+      [
+       -150,
+       70
+      ],
+      [
+       -150,
+       55
+      ],
+      [
+       -125,
+       32
+      ],
+      [
+       -125,
+       15
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "North Atlantic"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -60,
+       10
+      ],
+      [
+       -10,
+       10
+      ],
+      [
+       -10,
+       70
+      ],
+      [
+       -60,
+       70
+      ],
+      [
+       -60,
+       10
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Europe"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -10,
+       36
+      ],
+      [
+       34,
+       36
+      ],
+      [
+       34,
+       70
+      ],
+      [
+       -10,
+       70
+      ],
+      [
+       -10,
+       36
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Middle East"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       34,
+       12
+      ],
+      [
+       63,
+       12
+      ],
+      [
+       63,
+       42
+      ],
+      [
+       34,
+       42
+      ],
+      [
+       34,
+       12
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "East Asia"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       100,
+       18
+      ],
+      [
+       146,
+       18
+      ],
+      [
+       146,
+       55
+      ],
+      [
+       100,
+       55
+      ],
+      [
+       100,
+       18
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "North Pacific"
+   },
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        146,
+        0
+       ],
+       [
+        180,
+        0
+       ],
+       [
+        180,
+        60
+       ],
+       [
+        146,
+        60
+       ],
+       [
+        146,
+        0
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        -180,
+        0
+       ],
+       [
+        -125,
+        0
+       ],
+       [
+        -125,
+        15
+       ],
+       [
+        -150,
+        30
+       ],
+       [
+        -150,
+        60
+       ],
+       [
+        -180,
+        60
+       ],
+       [
+        -180,
+        0
+       ]
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

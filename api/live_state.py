@@ -133,3 +133,12 @@ class LiveState:
 
     def counts(self) -> dict[str, int]:
         return {k: len(v) for k, v in self._rows.items()}
+
+    def get(self, kind: str, entity_id: str) -> dict[str, Any] | None:
+        """One entity's live row as {field: value}, or None."""
+        row = self._rows.get(kind, {}).get(entity_id)
+        return dict(zip(FIELDS[kind], row, strict=True)) if row is not None else None
+
+    def rows(self, kind: str) -> list[list[Any]]:
+        """A copy of all live rows of one kind (field order: FIELDS[kind])."""
+        return list(self._rows[kind].values())

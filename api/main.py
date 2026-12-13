@@ -6,14 +6,18 @@ import asyncio
 import contextlib
 import logging
 import os
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
 import redis.asyncio as aioredis
 from fastapi import FastAPI
 
+from api.db import Db
 from api.live_state import LiveState
+from api.routes import router as api_router
 from api.seed import seed_live_state
+from api.stats import RightNow
 from api.tail import TailHealth, note_stream_ids
 from api.tail import tail as run_tail
 from api.ws import PING_INTERVAL_S, Hub
@@ -41,14 +45,14 @@ def create_app(
     live = LiveState()
     hub = Hub(live, ping_interval=ping_interval)
     health = TailHealth()
+    db = Db(database_url)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tasks: list[asyncio.Task[None]] = []
-        redis = None
+        redis = app.state.redis
         ids = None
         if tail:
-            redis = aioredis.from_url(redis_url)
             try:  # tail starts from here; the seed below may overlap, apply() dedupes
                 ids = await note_stream_ids(redis)
             except Exception:
@@ -56,7 +60,7 @@ def create_app(
         if seed:
             await seed_live_state(database_url, live)
         tasks.append(asyncio.create_task(hub.run(delta_interval)))
-        if redis is not None:
+        if tail:
             app.state.tail_task = asyncio.create_task(
                 run_tail(redis, live, health, ids)
             )
@@ -68,15 +72,20 @@ def create_app(
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            if redis is not None:
-                await redis.aclose()
+            await redis.aclose()
+            await db.close()
 
     app = FastAPI(title="Living Earth API", lifespan=lifespan)
     app.state.live = live
     app.state.hub = hub
     app.state.health = health
     app.state.tail_task = None
+    app.state.redis = aioredis.from_url(redis_url)  # lazy: connects on first use
+    app.state.db = db
+    app.state.right_now = RightNow(live)
+    app.state.started_at = time.monotonic()
     app.include_router(ws_router)
+    app.include_router(api_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:

@@ -1,0 +1,173 @@
+"""REST endpoints against the dev stack (Postgres on DATABASE_URL, Redis on REDIS_URL)."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from starlette.testclient import TestClient
+
+from api.main import create_app
+from shared.events import Event
+from shared.streams import FetchRecord
+from writer.migrate import migrate
+from writer.store import store_events, store_fetches
+
+pytestmark = pytest.mark.integration
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+ADMIN_URL = os.environ.get(
+    "DATABASE_URL", "postgresql://living:living@localhost:5432/living"
+)
+REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+
+
+@pytest_asyncio.fixture
+async def db_url():
+    name = f"living_test_{uuid.uuid4().hex[:8]}"
+    admin = await asyncpg.connect(ADMIN_URL)
+    await admin.execute(f'CREATE DATABASE "{name}"')
+    base = ADMIN_URL.rsplit("/", 1)[0]
+    c = await asyncpg.connect(f"{base}/{name}")
+    await migrate(c)
+    await c.close()
+    try:
+        yield f"{base}/{name}"
+    finally:
+        await admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+        await admin.close()
+
+
+def make_app(db_url: str):
+    return create_app(tail=False, seed=False, database_url=db_url, redis_url=REDIS_URL)
+
+
+def plane(age_s: float, lon: float) -> Event:
+    t = NOW - timedelta(seconds=age_s)
+    return Event(
+        source="adsbfi", kind="aircraft", entity_id="abc123", observed_at=t, received_at=t,
+        lon=lon, lat=40.0, alt_m=1000.0, speed_ms=100.0, heading_deg=45.0,
+        attrs={"callsign": "TST1", "on_ground": False},
+    )  # fmt: skip
+
+
+def quake(eid: str, age_h: float, mag: float) -> Event:
+    t = NOW - timedelta(hours=age_h)
+    return Event(
+        source="usgs", kind="earthquake", entity_id=eid, observed_at=t, received_at=t,
+        lon=-120.0, lat=35.0,
+        attrs={"mag": mag, "place": f"near {eid}", "depth_km": 8.0, "url": "u", "magType": "ml",
+               "updated": t.isoformat()},
+    )  # fmt: skip
+
+
+def fetch(
+    source: str,
+    ok: bool,
+    cause: str,
+    age_s: float,
+    n: int = 0,
+    lag: float | None = None,
+):
+    return FetchRecord(
+        source=source, at=NOW - timedelta(seconds=age_s), ok=ok, cause=cause,  # type: ignore[arg-type]
+        detail="" if ok else "secret detail", n_events=n, duration_ms=50, lag_s=lag,
+    )  # fmt: skip
+
+
+async def seed(db_url: str, events: list[Event] = (), fetches: list[FetchRecord] = ()):
+    c = await asyncpg.connect(db_url)
+    try:
+        if events:
+            await store_events(c, list(events))
+        if fetches:
+            await store_fetches(c, list(fetches))
+    finally:
+        await c.close()
+
+
+async def test_entity_aircraft_with_track(db_url):
+    # inserted out of order, one older than the 30 min window
+    await seed(
+        db_url, [plane(60, 3.0), plane(600, 1.0), plane(300, 2.0), plane(3600, 0.0)]
+    )
+    app = make_app(db_url)
+    app.state.live.apply(plane(60, 3.0))
+    with TestClient(app) as c:
+        body = c.get("/api/entity/aircraft/abc123").json()
+    assert body["id"] == "abc123" and body["callsign"] == "TST1" and body["lon"] == 3.0
+    assert [p[0] for p in body["track"]] == [1.0, 2.0, 3.0]
+    ts = [p[2] for p in body["track"]]
+    assert ts == sorted(ts) and body["track"][0][1] == 40.0
+
+
+async def test_entity_404(db_url):
+    app = make_app(db_url)
+    with TestClient(app) as c:
+        assert c.get("/api/entity/aircraft/nope").status_code == 404
+        assert c.get("/api/entity/earthquake/nope").status_code == 404
+
+
+async def test_entity_earthquake(db_url):
+    await seed(db_url, [quake("us1", 2, 4.5)])
+    with TestClient(make_app(db_url)) as c:
+        body = c.get("/api/entity/earthquake/us1").json()
+    assert body["id"] == "us1" and body["mag"] == pytest.approx(4.5)
+    assert (
+        body["place"] == "near us1"
+        and body["lon"] == -120.0
+        and body["depth_km"] == 8.0
+    )
+
+
+async def test_stats_now_largest_quake(db_url):
+    quakes = [
+        quake("a", 1, 3.0),
+        quake("b", 5, 5.5),
+        quake("c", 20, 4.0),
+        quake("old", 30, 8.0),
+    ]
+    await seed(db_url, quakes)
+    app = make_app(db_url)
+    for q in quakes:
+        app.state.live.apply(q)
+    with TestClient(app) as c:
+        body = c.get("/api/stats/now").json()
+    assert body["earthquakes_24h"] == 3
+    assert body["largest_quake_24h"]["id"] == "b"
+    assert body["largest_quake_24h"]["mag"] == pytest.approx(5.5)
+
+
+async def test_status_separates_upstream_and_internal(db_url):
+    await seed(
+        db_url,
+        fetches=[
+            fetch("adsbfi", False, "upstream", 100), fetch("adsbfi", False, "upstream", 200),
+            fetch("adsbfi", False, "internal", 300),
+            fetch("adsbfi", True, "ok", 60, n=50, lag=4.0), fetch("adsbfi", True, "ok", 120, n=50, lag=2.0),
+            fetch("adsbfi", False, "upstream", 3 * 86400),  # outside 24 h
+            fetch("usgs", True, "ok", 30, n=10, lag=1.0),
+        ],
+    )  # fmt: skip
+    app = make_app(db_url)
+    with TestClient(app) as c:
+        res = c.get("/api/status")
+    assert res.status_code == 200
+    body = res.json()
+    feeds = {f["source"]: f for f in body["feeds"]}
+    assert feeds["adsbfi"]["errors_24h"] == {"upstream": 2, "internal": 1}
+    assert feeds["usgs"]["errors_24h"] == {"upstream": 0, "internal": 0}
+    assert feeds["adsbfi"]["events_per_min"] == 10.0
+    assert feeds["adsbfi"]["median_lag_s"] == pytest.approx(3.0)
+    assert body["db_size_bytes"] > 0
+    assert "secret detail" not in res.text
+
+
+async def test_healthz_ok(db_url):
+    with TestClient(make_app(db_url)) as c:
+        res = c.get("/api/healthz")
+    assert res.status_code == 200 and res.json() == {"ok": True}
