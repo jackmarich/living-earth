@@ -13,6 +13,7 @@ from typing import Any
 
 import asyncpg
 
+from analytics.circling import CIRCLING
 from analytics.config import STATEMENT_TIMEOUT_S
 from analytics.detector import Detector
 from analytics.emergency import EMERGENCY
@@ -27,7 +28,7 @@ log = logging.getLogger(__name__)
 DEFAULT_DATABASE_URL = "postgresql://living:living@localhost:5432/living"
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 
-DETECTORS: list[Detector] = [EMERGENCY]
+DETECTORS: list[Detector] = [EMERGENCY, CIRCLING]
 
 
 async def _sleep_or_stop(

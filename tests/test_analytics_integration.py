@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
@@ -12,6 +14,7 @@ import pytest
 import pytest_asyncio
 
 import analytics.main as am
+from analytics.circling import detect_circling
 from analytics.detector import Detector, Hit
 from analytics.emergency import detect_emergency
 from analytics.episodes import episode_id, reconcile
@@ -219,3 +222,128 @@ async def test_statement_timeout_set(db_url):
     finally:
         await pool.close()
     assert row["details"] == '{"timeout": "10s"}'
+
+
+# --- circling detector ------------------------------------------------------
+
+EARTH_R_KM = 6371.0088
+
+
+def destination(lon, lat, bearing_rad, dist_km):
+    """Point `dist_km` along `bearing_rad` from (lon, lat), on a sphere."""
+    d = dist_km / EARTH_R_KM
+    p1, l1 = math.radians(lat), math.radians(lon)
+    p2 = math.asin(
+        math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(bearing_rad)
+    )
+    l2 = l1 + math.atan2(
+        math.sin(bearing_rad) * math.sin(d) * math.cos(p1),
+        math.cos(d) - math.sin(p1) * math.sin(p2),
+    )
+    return (math.degrees(l2) + 540) % 360 - 180, math.degrees(p2)
+
+
+def times(n, span_s, end_ago_s):
+    """n evenly spaced times over span_s, the last one end_ago_s before NOW."""
+    return [ago(end_ago_s + span_s * (n - 1 - i) / (n - 1)) for i in range(n)]
+
+
+def circle(eid, lon, lat, radius_km, loops, n, alt_m, span_s, end_ago_s=30):
+    """n points on a circle round (lon, lat), starting due north of it, `loops` laps."""
+    out = []
+    for i, t in enumerate(times(n, span_s, end_ago_s)):
+        theta = 2 * math.pi * loops * i / n
+        plon, plat = destination(lon, lat, theta, radius_km)
+        out.append(plane(eid, t, plon, plat, alt_m, callsign="RCH123"))
+    return out
+
+
+def line(eid, lon, lat, length_km, n, alt_m, span_s, end_ago_s=30):
+    out = []
+    for i, t in enumerate(times(n, span_s, end_ago_s)):
+        plon, plat = destination(lon, lat, math.pi / 2, length_km * i / (n - 1))
+        out.append(plane(eid, t, plon, plat, alt_m))
+    return out
+
+
+def firing(eid="ae1234", lon=10.0, lat=45.0, alt_m=3000.0, **kw):
+    return circle(eid, lon, lat, 4.0, 3, 24, alt_m, 28 * 60, **kw)
+
+
+async def test_circling_fires(conn):
+    await store_events(conn, firing())
+    (h,) = await detect_circling(conn, NOW)
+    assert h.label == "RCH123 circling"
+    assert (h.subject, h.entity_kind, h.entity_id) == ("ae1234", "aircraft", "ae1234")
+    assert 65 <= h.details["path_km"] <= 76
+    assert 7.5 <= h.details["radius_km"] <= 8.5
+    assert h.details["samples"] == 24
+    assert h.details["window_min"] == 30
+    assert h.details["median_alt_m"] == 3000
+    assert h.started_at == ago(30 + 28 * 60)
+
+
+async def test_circling_straight_flight_quiet(conn):
+    await store_events(conn, line("ae1234", 10.0, 45.0, 200.0, 24, 10000.0, 28 * 60))
+    assert await detect_circling(conn, NOW) == []
+
+
+async def test_circling_low_altitude_quiet(conn):
+    await store_events(conn, firing(alt_m=300.0))
+    assert await detect_circling(conn, NOW) == []
+
+
+async def test_circling_null_altitude_quiet(conn):
+    await store_events(conn, firing(alt_m=None))
+    assert await detect_circling(conn, NOW) == []
+
+
+async def test_circling_some_null_altitudes_fires(conn):
+    evs = firing()
+    evs = [
+        replace(e, alt_m=None) if i % 4 == 0 else e for i, e in enumerate(evs)
+    ]  # 6 of 24
+    await store_events(conn, evs)
+    assert len(await detect_circling(conn, NOW)) == 1
+
+
+async def test_circling_gap_quiet(conn):
+    evs = circle("ae1234", 10.0, 45.0, 4.0, 3, 24, 3000.0, 21 * 60)
+    d = timedelta(seconds=420)  # push the first half back: one 7+ minute hole
+    evs = [
+        replace(e, observed_at=e.observed_at - d, received_at=e.received_at - d)
+        if i < 12
+        else e
+        for i, e in enumerate(evs)
+    ]
+    await store_events(conn, evs)
+    assert await detect_circling(conn, NOW) == []
+
+
+async def test_circling_too_few_samples_quiet(conn):
+    await store_events(conn, circle("ae1234", 10.0, 45.0, 4.0, 1, 7, 3000.0, 28 * 60))
+    assert await detect_circling(conn, NOW) == []
+
+
+async def test_circling_short_path_quiet(conn):
+    await store_events(conn, circle("ae1234", 10.0, 45.0, 1.0, 2, 24, 3000.0, 28 * 60))
+    assert await detect_circling(conn, NOW) == []
+
+
+async def test_circling_old_window_ignored(conn):
+    await store_events(conn, firing(end_ago_s=31 * 60))
+    assert await detect_circling(conn, NOW) == []
+
+
+async def test_circling_antimeridian(conn):
+    await store_events(conn, firing(lon=180.0, lat=-10.0))
+    (h,) = await detect_circling(conn, NOW)
+    assert 7.5 <= h.details["radius_km"] <= 8.5
+    assert 65 <= h.details["path_km"] <= 76
+
+
+async def test_circling_near_pole(conn):
+    await store_events(conn, firing(lon=20.0, lat=86.0))
+    (h,) = await detect_circling(conn, NOW)
+    assert 7.5 <= h.details["radius_km"] <= 8.5
+    assert 65 <= h.details["path_km"] <= 76
