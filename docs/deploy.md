@@ -74,6 +74,14 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ssh-keyscan -t ed25519 <server-ip> 2>/dev/null | ssh-keygen -lf -
 ```
 
+Make sshd offer only the ed25519 host key, otherwise the action's Go SSH
+client may negotiate ECDSA and fail with "host key fingerprint mismatch":
+
+```bash
+echo 'HostKey /etc/ssh/ssh_host_ed25519_key' | sudo tee /etc/ssh/sshd_config.d/10-hostkey.conf
+sudo sshd -t && sudo systemctl reload ssh
+```
+
 Both print `256 SHA256:AbC...xyz ... (ED25519)`. Store only the
 `SHA256:AbC...xyz` part as `DEPLOY_FINGERPRINT`. If you rebuild the server,
 its host key changes: update the secret or deploys will fail (that is the point).
