@@ -38,7 +38,10 @@ def test_no_baseline():
 
 def test_thresholds():
     first = NOW - timedelta(hours=100)
-    s = lambda n, b: port_status(n, b, first, NOW)
+
+    def s(n, b):
+        return port_status(n, b, first, NOW)
+
     assert s(29, 20.0) == ("normal", None)
     assert s(30, 20.0) == ("busy", None)
     assert s(13, 4.0) == ("normal", None)
@@ -62,3 +65,6 @@ def test_shared_constants_match_config():
     assert ports.LEARNING_H == config.PORT_LEARNING_H
     assert ports.BUSY_RATIO == config.PORT_BUSY_RATIO
     assert ports.BUSY_MIN_EXTRA == config.PORT_BUSY_MIN_EXTRA
+    assert ports.BASELINE_DAYS == config.PORT_BASELINE_DAYS
+    assert ports.BASELINE_EXCLUDE_H == config.PORT_BASELINE_EXCLUDE_H
+    assert str(config.PORT_BASELINE_DAYS) in ports.PORT_BASELINE_SQL

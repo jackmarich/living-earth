@@ -32,6 +32,7 @@ PORT_BASELINE_EXCLUDE_H = 6  # the latest hours are left out of the baseline
 PORT_BUSY_RATIO = 1.5
 PORT_BUSY_MIN_EXTRA = 10  # and at least this many above the baseline
 PORT_COUNTS_KEEP_DAYS = 30
+KN_MS = 0.514444  # metres per second in one knot
 
 # Episode reconciliation (analytics/episodes.py).
 # An active episode with no hit ends once it has gone this fraction of a detector

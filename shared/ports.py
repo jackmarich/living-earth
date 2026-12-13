@@ -15,6 +15,8 @@ MAJOR_PORTS_PATH = Path(__file__).with_name("major_ports.json")
 LEARNING_H = 72
 BUSY_RATIO = 1.5
 BUSY_MIN_EXTRA = 10
+BASELINE_DAYS = 7
+BASELINE_EXCLUDE_H = 6
 
 PortState = Literal["normal", "busy", "learning"]
 
@@ -59,12 +61,12 @@ def port_status(
 # $1 = now. Per port: first count ever, the median of counts from the last 7 days
 # excluding the latest 6 hours (so a building jam does not raise its own baseline),
 # and the latest (n, at).
-PORT_BASELINE_SQL = """
+PORT_BASELINE_SQL = f"""
 SELECT port,
        min(at) AS first_at,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY n)
-         FILTER (WHERE at >= $1::timestamptz - interval '7 days'
-                   AND at < $1::timestamptz - interval '6 hours') AS baseline,
+         FILTER (WHERE at >= $1::timestamptz - interval '{BASELINE_DAYS} days'
+                   AND at < $1::timestamptz - interval '{BASELINE_EXCLUDE_H} hours') AS baseline,
        (array_agg(n ORDER BY at DESC))[1] AS latest_n,
        max(at) AS latest_at
 FROM port_counts

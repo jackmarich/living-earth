@@ -15,6 +15,7 @@ import pytest_asyncio
 
 import analytics.main as am
 from analytics.circling import detect_circling
+from analytics.config import KN_MS
 from analytics.detector import Detector, Hit
 from analytics.emergency import detect_emergency
 from analytics.episodes import episode_id, reconcile
@@ -354,14 +355,13 @@ async def test_circling_near_pole(conn):
 # --- port congestion -------------------------------------------------------
 
 RTM = next(p for p in load_major_ports() if p.code == "NLRTM")
-KN = 0.514444
 
 
 def vessel(eid, age_s, speed_kn, dlat_km=0.0) -> Event:
     t = ago(age_s)
     return Event(
         source="openwaters", kind="vessel", entity_id=eid, observed_at=t, received_at=t,
-        lon=RTM.lon, lat=RTM.lat + dlat_km / 111.19, speed_ms=speed_kn * KN, heading_deg=0.0,
+        lon=RTM.lon, lat=RTM.lat + dlat_km / 111.19, speed_ms=speed_kn * KN_MS, heading_deg=0.0,
         attrs={"type": 70},
     )  # fmt: skip
 
@@ -436,7 +436,8 @@ async def test_port_busy_below_threshold_quiet(conn):
 
 
 async def test_port_baseline_excludes_last_6h(conn):
-    await seed_counts(conn, 74, 20, end_hours_ago=6.25)
+    # Without the exclusion the 24 recent 60s outnumber the 22 older 20s and the median is 60.
+    await seed_counts(conn, 5.5, 20, end_hours_ago=6.25)
     await seed_counts(conn, 6, 60, end_hours_ago=0.25)
     from shared.ports import PORT_BASELINE_SQL
 
@@ -446,7 +447,7 @@ async def test_port_baseline_excludes_last_6h(conn):
     assert r["baseline"] == 20
     assert r["latest_n"] == 60
     assert r["first_at"] == NOW - timedelta(hours=6.25) - timedelta(
-        minutes=15 * (74 * 4 - 1)
+        minutes=15 * (22 - 1)
     )
 
 

@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from analytics.config import (
+    KN_MS,
     PORT_COUNTS_KEEP_DAYS,
     PORT_INTERVAL_S,
     PORT_STOPPED_KN,
@@ -16,8 +17,6 @@ from analytics.config import (
 from analytics.detector import Detector, Hit
 from analytics.recent_vessels import create_recent_vessels
 from shared.ports import PORT_BASELINE_SQL, load_major_ports, port_status
-
-KN_MS = 0.514444
 
 # Ports come in as arrays. NULL speed is not stopped (the comparison is NULL, so
 # the FILTER drops it); the distance test sits in the join so the GiST index is used.

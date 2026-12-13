@@ -6,6 +6,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from analytics.config import PORT_RECENT_S
+
 
 async def create_recent_vessels(conn: Any, now: datetime) -> None:
     """Must run inside a transaction (the table is dropped on commit)."""
@@ -15,11 +17,12 @@ async def create_recent_vessels(conn: Any, now: datetime) -> None:
         SELECT DISTINCT ON (entity_id) entity_id, geom, speed_ms, observed_at
         FROM positions
         WHERE kind = 'vessel'
-          AND observed_at > $1::timestamptz - interval '30 minutes'
+          AND observed_at > $1::timestamptz - make_interval(secs => $2::int)
           AND observed_at <= $1::timestamptz
         ORDER BY entity_id, observed_at DESC
         """,
         now,
+        PORT_RECENT_S,
     )
     await conn.execute("CREATE INDEX ON recent_vessels USING gist (geom)")
     await conn.execute("ANALYZE recent_vessels")
