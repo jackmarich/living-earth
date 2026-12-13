@@ -3,6 +3,8 @@
 _Written 2026-12-12. Project #2 of the geo-projects series (see `../../../ROADMAP.md`)._
 
 > **Revision 2026-12-13: flight source.** OpenSky's terms require a written license for any live product, so v1 flights come from **adsb.fi open data** instead (the fallback this design already named). adsb.fi has no public whole-world endpoint, so the collector tiles the globe into 250 NM circles and spends its 1 request/second on the busiest airspace first. Busy airspace refreshes every ~2–5 minutes and quiet airspace every ~30. The receiver (v4) later unlocks adsb.fi's feeder-only whole-world snapshot every 30 s. Details: `docs/data-sources.md`. Sections below are updated where OpenSky was named.
+>
+> **Revision 2026-12-13 (final review): adsb.fi refresh cadence.** The intervals above (and the first version of the scheduler) asked for more than 1.1 req/s over ~1,180 tiles, while the collector actually managed ~0.63 req/s (it slept 1.1 s *after* each request). Every interval stretched 1.8–3×, so tiles with 1–9 planes went 1,100–2,000 s between refreshes, past the 900 s aircraft expiry. Now: request starts are fixed-rate at 1.1 s (never faster), and the tiers are 50+ planes every 2.5 min, 10–49 every 5 min, 1–9 every 7.5 min, empty every 60 min. A realistic mix needs ~0.80 req/s against a 0.85 req/s budget, and sparse tiles refresh well inside the 900 s expiry (unchanged). `health:adsbfi` and the status page report demand, budget and how far intervals are stretched. The feeds section below is updated.
 
 ## Intent
 
@@ -94,10 +96,10 @@ Every source is converted to the same envelope so downstream code doesn't care w
 ### Feeds, in build order
 
 **Flights (adsb.fi) — v1**
-- Tile the world (lat −60° to 75°) into overlapping 250 NM circles. A scheduler picks the most overdue tile each 1.1 s: busy tiles (50+ planes) every 2 min, 10–49 every 5 min, 1–9 every 10 min, empty every 30 min.
+- Tile the world (lat −60° to 75°) into overlapping 250 NM circles. A scheduler picks the most overdue tile each 1.1 s (fixed rate, by request start): busy tiles (50+ planes) every 2.5 min, 10–49 every 5 min, 1–9 every 7.5 min, empty every 60 min. Steady-state demand must stay under 0.85 req/s for a realistic tile mix.
 - Overlapping tiles return the same plane, so keep only the newest report per aircraft.
 - Planes not seen for 15 minutes are removed from the live view.
-- The status page shows tile coverage (tiles fetched in the last 10 minutes, median tile age).
+- The status page shows tile coverage (tiles fetched in the last 10 minutes, median tile age) and scheduler load (demand vs budget, interval stretch).
 
 _Original OpenSky plan, superseded:_
 - Poll the whole world on a fixed interval sized to the credit budget (default 90 s, about 3,840 credits/day, leaving headroom).

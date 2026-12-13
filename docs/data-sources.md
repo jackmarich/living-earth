@@ -126,9 +126,11 @@ No public whole-world endpoint exists, so the collector tiles the world.
   everything: about 850-1,200 tiles (a hex grid of 463 km circles covers at
   most ~557,000 km^2 each, and the band is ~467 million km^2). A full first
   sweep at 1.1 s/tile takes ~16-22 minutes.
-- Send one request per 1.1 s (stays under the 1 req/s limit), busiest tiles
-  first. Refresh cadence by last observed count: >=50 planes every 2 min,
-  10-49 every 5 min, 1-9 every 10 min, 0 every 30 min.
+- Start one request per 1.1 s, fixed rate (stays under the 1 req/s limit),
+  most overdue tile first. Refresh cadence by last observed count: >=50 planes
+  every 2.5 min, 10-49 every 5 min, 1-9 every 7.5 min, 0 every 60 min, so a
+  realistic mix needs ~0.80 req/s against a 0.85 req/s budget (revised
+  2026-12-13; the first tiers needed more than 1.1 req/s).
 - Overlapping circles return the same aircraft: de-duplicate by `hex`, keeping
   the record with the lowest `seen_pos`.
 - Remove planes from the live view after 15 minutes without an update.
