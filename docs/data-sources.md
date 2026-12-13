@@ -4,13 +4,13 @@ Checked 2026-12-12. Quotes are short excerpts; verdicts are about a free,
 non-commercial public portfolio site (no ads, no resale) that displays live data
 and stores positions for 7 days.
 
-## OpenSky Network (flights, v1)
+## OpenSky Network (flights): REJECTED, not used in v1
 
 - API docs: https://openskynetwork.github.io/opensky-api/rest.html
 - Terms of use: https://opensky-network.org/about/terms-of-use
-  (could NOT be fetched: HTTP 403 to automated fetch; not read by us)
-- **Verdict: NOT ALLOWED without a written license** (read in a browser by the
-  author; automated fetch gets 403). General Terms of Use & Data License
+  (automated fetch returns HTTP 403; the text below was read in a browser by
+  the controller and passed to us)
+- **Verdict: NOT ALLOWED without a written license.** General Terms of Use & Data License
   Agreement, section 3(vi): REST API is for non-profit research and educational
   use only; use "in any operational capacity" (explicitly including "integration
   into a live product, service, or automated system") needs a written license
@@ -18,8 +18,8 @@ and stores positions for 7 days.
   data available to others outside your institute. The API landing page agrees:
   "research and non-commerical purposes".
 - Option for the author: request a written license from
-  contact@opensky-network.org (not guaranteed). Without it, v1 uses a fallback
-  feed (see Recommendation).
+  contact@opensky-network.org (not guaranteed). Without it, v1 uses adsb.fi
+  (see Decision).
 - Citation (section 4(i)): publications must cite Schafer et al., "Bringing up
   OpenSky: A large-scale ADS-B sensor network for research", IPSN 2014; may add
   "The OpenSky Network, http://www.opensky-network.org".
@@ -37,7 +37,8 @@ and stores positions for 7 days.
 
 ## USGS Earthquake feeds (v1)
 
-- Feed: https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php
+- Feed: `https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson`
+  (feed index: https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php)
 - Credit policy: https://www.usgs.gov/information-policies-and-instructions/crediting-usgs
 - **Verdict: ALLOWED.** "Most USGS information" is public domain, usable
   "without restriction". Credit is requested, not required.
@@ -62,52 +63,51 @@ and stores positions for 7 days.
 - Limits: 3 connections per account, 3 per IP, 1 subscription update/s,
   200 MMSI filters, no SLA.
 
-## Fallback flight feeds (ADSBexchange v2-compatible)
+## Flight feeds considered after OpenSky was rejected
 
-All three return the ADSBexchange v2 / readsb JSON shape. Fields (units from
-the readsb README-json and ADSBx v2 docs): `hex` (ICAO, "~" prefix = non-ICAO),
-`flight` (callsign, up to 8 chars, padded), `lat`/`lon` (deg), `alt_baro`
-(FEET, or the string "ground"), `alt_geom` (feet), `gs` (KNOTS), `track`
-(deg true, 0-359), `squawk`, `seen` and `seen_pos` (SECONDS before `now`),
-top-level `now` (epoch; seconds or ms depending on server). Convert: m = ft*0.3048,
-m/s = kt*0.514444. Nothing here is metric; the parser must convert and handle
-"ground" and missing lat/lon.
+Response shape (readsb README-json and ADSBx v2 docs): `hex` (ICAO, "~" prefix
+= non-ICAO), `flight` (callsign, up to 8 chars, padded), `lat`/`lon` (deg),
+`alt_baro` (FEET, or the string "ground"), `alt_geom` (feet), `gs` (KNOTS),
+`track` (deg true, 0-359), `squawk`, `seen` and `seen_pos` (SECONDS before
+`now`). Convert: m = ft*0.3048, m/s = kt*0.514444. Handle "ground" and
+missing lat/lon. See "adsb.fi response contract" for what was actually observed.
 
-### adsb.lol
-- Docs: https://api.adsb.lol/docs (page content did not render for our fetcher),
-  repo https://github.com/adsblol/api (BSD-3 covers code only; archived 2026-11-19).
-- Terms/license for data: **unclear**, none readable. Repo: "Rate limits are
-  dynamic based on the environment load"; no attribution rule stated.
-- Base URL https://api.adsb.lol ; auth none now, but "an API key will be required
-  in the future" (obtained by feeding).
-- Whole-world endpoint / max radius: not confirmed (docs unreadable).
-- Polling policy: only "If you get 4xx errors, you are doing something wrong."
-- Archived repo is a sustainability risk.
-
-### adsb.fi
-- Terms: https://github.com/adsbfi/opendata (README)
-- Verdict: **unclear, leans no.** "personal, non-commercial use only"; no
-  selling/leasing the data. Public website redisplay and storage are not
-  addressed. Commercial or higher rate: contact adsb.fi.
-- Attribution: must cite adsb.fi and link its home page.
+### adsb.fi (CHOSEN for v1)
+- Terms: https://github.com/adsbfi/opendata (README). "personal, non-commercial
+  use only"; no selling, renting or leasing the data. The README carries the
+  same attribution text plus a link to the adsb.fi home page: cite adsb.fi and
+  link https://adsb.fi.
+- **Verdict: ALLOWED** for a personal, non-commercial portfolio with citation
+  and a link. **Accepted risk:** the README does not address public redisplay
+  or 7-day storage, so we rely on "personal, non-commercial" plus attribution.
+  The author could email adsb.fi to confirm; adsb.fi may also suspend access
+  at any time ("as-is", no warranty).
 - Base: https://opendata.adsb.fi/api/ ; no auth.
 - Rate limit: 1 request/second on public endpoints; 400/401/403/404/429
   responses count toward a temporary IP restriction.
-- World: none public. `/v2/snapshot` (all aircraft, twice a minute) is
-  feeder-only (IPs of receiver hosts). Radius: `/v3/lat/{lat}/lon/{lon}/dist/{nm}`,
-  max 250 NM.
+- No public world endpoint. `/v2/snapshot` (all aircraft, twice a minute) is
+  feeder-only (feeder IPs only; the v4 upgrade path). Public radius query:
+  `/v3/lat/{lat}/lon/{lon}/dist/{nm}`, max 250 NM. (`/v2/lat/lon/dist` is
+  deprecated.) Note: adsb.fi is a v3 endpoint; only the aircraft objects are
+  ADSBexchange-v2/readsb-style.
 
-### airplanes.live
-- Guide: https://airplanes.live/api-guide (direct fetch 403; facts below come
-  from a search-result summary of that guide, secondary, **not verified verbatim**).
-- Verdict: **unclear, leans allowed.** Reported as non-commercial use, no
-  uptime guarantee, feeder access not currently required (may change). Public
-  redisplay and 7-day storage not confirmed. Our site is non-commercial.
-- Attribution: not found; credit "airplanes.live" anyway.
-- Base: https://api.airplanes.live/v2/ ; no key. Rate limit 1 request/second.
-- Radius: `/v2/point/{lat}/{lon}/{radius}` up to 250 nm. Whole-world endpoint:
-  not found.
-- Polling policy: not found beyond the 1 req/s limit.
+### airplanes.live (REJECTED)
+- Terms: https://airplanes.live/terms-of-use/ (our automated fetch got 403;
+  per the controller's browser read, the general terms forbid publicly
+  displaying content and compiling a database by systematic retrieval without
+  written permission). Paid plans do not lift those terms.
+- API facts (secondary): /v2/point up to 250 nm, 1 req/s, no key.
+
+### adsb.lol (BACKUP)
+- API: https://www.adsb.lol/docs/open-data/api/ ; sponsor/plans:
+  https://www.adsb.lol/sponsor . Data license **ODbL 1.0** (per controller's
+  browser read), so attribution and share-alike apply: credit adsb.lol and
+  the ODbL license; derived databases fall under ODbL.
+- Limits: 500 requests/day without a key, 7,200/day for feeders; paid plans
+  EUR 20-99/month for 6,000-18,000/day; whole-world queries only on the
+  EUR 499/month plan. Too few requests for a live globe at portfolio budget.
+- Repo https://github.com/adsblol/api is archived (2026-11-19); BSD-3 covers
+  code only; API keys are planned.
 
 ## Decision (2026-12-13, controller; author delegated all calls)
 
@@ -115,30 +115,40 @@ m/s = kt*0.514444. Nothing here is metric; the parser must convert and handle
 
 - **adsb.fi** ([README](https://github.com/adsbfi/opendata/blob/main/README.md)): the public `v3/lat/{lat}/lon/{lon}/dist/{dist}` endpoint, up to 250 NM, 1 req/s. The terms say personal, non-commercial use, and you "must cite adsb.fi and include a link". The feeder-only `/v2/snapshot` returns every aircraft, refreshed twice a minute, and feeder IPs get access automatically (this is the v4 upgrade).
 - **airplanes.live** ([terms](https://airplanes.live/terms-of-use/)): rejected. Its general terms forbid publicly displaying content, and compiling a database through systematic retrieval, without written permission. Paid API plans start at $25/month, but those terms still apply.
-- **adsb.lol** ([API](https://www.adsb.lol/docs/open-data/api/), [sponsor](https://www.adsb.lol/sponsor)): the cleanest license (ODbL 1.0). But it allows 500 requests/day without a key and 7,200/day for feeders, paid plans cost €20–99/month for 6,000–18,000/day, and whole-world queries only come with the €499/month plan. That's too few requests for a live globe at a portfolio budget. It stays the backup source.
+- **adsb.lol** ([API](https://www.adsb.lol/docs/open-data/api/), [sponsor](https://www.adsb.lol/sponsor)): the cleanest license (ODbL 1.0). But it allows 500 requests/day without a key and 7,200/day for feeders, paid plans cost EUR 20-99/month for 6,000-18,000/day, and whole-world queries only come with the EUR 499/month plan. That's too few requests for a live globe at a portfolio budget. It stays the backup source.
 
 **Attribution shown on the site:** "Flight data: [adsb.fi](https://adsb.fi)" and "Earthquake data courtesy of the U.S. Geological Survey."
 
-_The earlier recommendation below is superseded._
+### Collector coverage plan for Task 5 (matches the plan)
 
-## Recommendation
+No public whole-world endpoint exists, so the collector tiles the world.
+- Tile lat -60 to 75 with 250 NM (463 km) circles overlapping enough to cover
+  everything: about 500-1,200 tiles.
+- Send one request per 1.1 s (stays under the 1 req/s limit), busiest tiles
+  first. Refresh cadence by last observed count: >=50 planes every 2 min,
+  10-49 every 5 min, 1-9 every 10 min, 0 every 30 min.
+- Overlapping circles return the same aircraft: de-duplicate by `hex`, keeping
+  the record with the lowest `seen_pos`.
+- Remove planes from the live view after 15 minutes without an update.
+- Status page shows tile coverage (tiles fresh / total, oldest tile age)
+  instead of credits.
+- Never send requests that return 4xx; those count toward an IP restriction.
 
-**Use airplanes.live for v1 (author must first confirm its terms in a
-browser, and ideally email the operator to confirm public display and
-7-day storage), with adsb.fi as second choice** (same rate limit and radius,
-explicit "personal, non-commercial" wording and a required credit link). Do not
-build on adsb.lol until its docs/terms are readable and the archived repo's
-future is clear. Keep OpenSky as an option only if a written license arrives.
+### adsb.fi response contract (one real request, 2026-12-13)
 
-No candidate has a public whole-world endpoint, so the collector must tile.
-Max 250 NM (463 km) radius, 1 req/s: a circle covers about 673,000 km^2, so
-full globe coverage needs roughly 1,000-1,500 circles with overlap (about
-17-25 minutes per sweep at 1 req/s, too slow). Practical plan: tile only
-where aircraft are (land plus main ocean tracks), about 300-500 circles,
-swept at 1 req/s in 5-8 minutes; prioritise dense regions (US, Europe, East
-Asia) every cycle and sparse ones less often. That makes v1 data minutes
-old, not 90 s; the 5-minute "not seen" removal must become about 15 minutes,
-and Task 5 pacing/status fields change accordingly. Overlapping circles
-require de-duplicating by `hex` (keep the lowest `seen_pos`). Alternative
-if tiling is rejected: ask airplanes.live/adsb.fi for a bulk or higher-rate
-arrangement.
+Request: `GET https://opendata.adsb.fi/api/v3/lat/51.47/lon/-0.45/dist/25`
+(exactly one request made).
+- Envelope key: **`ac`** (array; 12 aircraft). Other top-level keys: `msg`
+  ("No error"), `now`, `total` (12), `ctime`, `ptime` (0).
+- `now` = 1797138128002: **epoch milliseconds** (13 digits). `ctime` same.
+- Aircraft with `alt_baro` = "ground" and `gs` 0.0 appear (including a ground
+  vehicle, flight SQB09, type field "GND", and parked aircraft). Filter or
+  flag these.
+- Every one of the 12 aircraft had both `lat` and `lon` in this sample. That
+  is one small sample, so the parser must still skip rows with no position.
+- Not observed directly (the fetch tool summarised the JSON): the units of
+  `alt_baro`, `alt_geom` and `gs`. Per readsb docs they are feet and knots;
+  the sample showed `gs` as 0.0 and `alt_baro` as the string "ground". Task 5
+  should assert units with a fixture from a real airborne response.
+- `seen`/`seen_pos` are seconds before `now` (sample: 3.8, 55.7). Extra fields
+  seen: category, RSSI, messages, distance, direction, registration, type.
