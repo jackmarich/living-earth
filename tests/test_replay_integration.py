@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -25,8 +26,8 @@ ADMIN_URL = os.environ.get(
 )
 REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
 
-# A minute boundary 3 h ago, so 60 s buckets line up with the test's times.
-B = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(hours=3)
+# An hour boundary 3-4 h ago, so the 120 s buckets line up with the test's times.
+B = datetime.fromtimestamp((int(time.time()) // 3600 - 3) * 3600, UTC)
 BS = B.timestamp()
 
 
@@ -127,12 +128,12 @@ async def test_positions_window_limits(db_url):
         assert positions(c, "boats", BS, BS + 60).status_code == 400
         assert positions(c, "aircraft", "nan", BS).status_code == 400
         res = c.get("/api/replay/positions", params={"kind": "aircraft", "from": BS})
-        assert res.status_code in (400, 422)  # `to` missing
+        assert res.status_code == 422  # `to` missing
 
 
-async def test_positions_aircraft_thinned_to_one_per_minute(db_url):
-    # Plane "a" reports every 10 s for 3 min; "b" twice inside one minute.
-    events = [plane("a", s, lon=s / 100) for s in range(0, 180, 10)]
+async def test_positions_aircraft_thinned_to_one_per_120s(db_url):
+    # Plane "a" reports every 10 s for 5 min; "b" twice inside one bucket.
+    events = [plane("a", s, lon=s / 100) for s in range(0, 300, 10)]
     events += [plane("b", 65), plane("b", 70)]
     await seed(db_url, events)
     with client(db_url) as c:
@@ -140,13 +141,13 @@ async def test_positions_aircraft_thinned_to_one_per_minute(db_url):
     assert body["kind"] == "aircraft" and body["fields"] == FIELDS["aircraft"]
     assert body["from"] == BS and body["to"] == BS + 900
     rows = [dict(zip(body["fields"], r, strict=True)) for r in body["rows"]]
-    # Newest in each 60 s bucket, in time order across entities.
+    # Newest in each 120 s bucket, in time order across entities.
     assert [(r["id"], r["t"] - BS) for r in rows] == [
-        ("a", 50), ("b", 70), ("a", 110), ("a", 170),
+        ("b", 70), ("a", 110), ("a", 230), ("a", 290),
     ]  # fmt: skip
-    assert rows[0] == {
-        "id": "a", "lon": 0.5, "lat": 40.0, "alt_m": 1000.0, "speed_ms": 100.0,
-        "heading_deg": 45.0, "t": BS + 50, "callsign": "CSa", "on_ground": False,
+    assert rows[1] == {
+        "id": "a", "lon": 1.1, "lat": 40.0, "alt_m": 1000.0, "speed_ms": 100.0,
+        "heading_deg": 45.0, "t": BS + 110, "callsign": "CSa", "on_ground": False,
     }  # fmt: skip
 
 

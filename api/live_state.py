@@ -54,12 +54,44 @@ def _updated_epoch(e: Event) -> float | None:
     return dt.timestamp() if dt.tzinfo else None
 
 
-def _aircraft_row(e: Event) -> list[Any]:
+# Movers' rows from plain values (`t` in epoch seconds), shared by the live state
+# and replay (api/replay.py), which builds them straight from database records.
+def aircraft_row(
+    eid: str, lon: float, lat: float, alt_m: float | None, speed_ms: float | None,
+    heading_deg: float | None, t: float, attrs: dict[str, Any],
+) -> list[Any]:  # fmt: skip
     return [
-        e.entity_id, round(e.lon, 4), round(e.lat, 4), _num(e.alt_m, 1), _num(e.speed_ms, 1),
-        _num(e.heading_deg, 1), round(e.observed_at.timestamp(), 1),
-        _text(e.attrs.get("callsign")), bool(e.attrs.get("on_ground", False)),
+        eid, round(lon, 4), round(lat, 4), _num(alt_m, 1), _num(speed_ms, 1),
+        _num(heading_deg, 1), round(t, 1),
+        _text(attrs.get("callsign")), bool(attrs.get("on_ground", False)),
     ]  # fmt: skip
+
+
+def vessel_row(
+    eid: str, lon: float, lat: float, alt_m: float | None, speed_ms: float | None,
+    heading_deg: float | None, t: float, attrs: dict[str, Any],
+) -> list[Any]:  # fmt: skip
+    type_code = attrs.get("type")
+    if isinstance(type_code, bool) or not isinstance(type_code, int):
+        type_code = None
+    return [
+        eid, round(lon, 4), round(lat, 4), _num(speed_ms, 1),
+        _num(heading_deg, 1), round(t, 1), _text(attrs.get("name")),
+        ship_category(type_code), _text(attrs.get("flag")),
+    ]  # fmt: skip
+
+
+def storm_row(
+    eid: str, lon: float, lat: float, alt_m: float | None, speed_ms: float | None,
+    heading_deg: float | None, t: float, attrs: dict[str, Any],
+) -> list[Any]:  # fmt: skip
+    return [
+        eid, round(lon, 4), round(lat, 4), _num(attrs.get("wind_kmh"), 1),
+        round(t, 1), _text(attrs.get("name")), _text(attrs.get("alert")),
+    ]  # fmt: skip
+
+
+MOVER_ROW = {"aircraft": aircraft_row, "vessel": vessel_row, "storm": storm_row}
 
 
 def _earthquake_row(e: Event) -> list[Any]:
@@ -70,37 +102,14 @@ def _earthquake_row(e: Event) -> list[Any]:
     ]  # fmt: skip
 
 
-def _vessel_row(e: Event) -> list[Any]:
-    a = e.attrs
-    type_code = a.get("type")
-    if isinstance(type_code, bool) or not isinstance(type_code, int):
-        type_code = None
-    return [
-        e.entity_id, round(e.lon, 4), round(e.lat, 4), _num(e.speed_ms, 1),
-        _num(e.heading_deg, 1), round(e.observed_at.timestamp(), 1), _text(a.get("name")),
-        ship_category(type_code), _text(a.get("flag")),
-    ]  # fmt: skip
-
-
-def _storm_row(e: Event) -> list[Any]:
-    a = e.attrs
-    return [
-        e.entity_id, round(e.lon, 4), round(e.lat, 4), _num(a.get("wind_kmh"), 1),
-        round(e.observed_at.timestamp(), 1), _text(a.get("name")), _text(a.get("alert")),
-    ]  # fmt: skip
-
-
-_ROW = {
-    "aircraft": _aircraft_row,
-    "earthquake": _earthquake_row,
-    "vessel": _vessel_row,
-    "storm": _storm_row,
-}
-
-
 def live_row(e: Event) -> list[Any]:
     """The live row of an aircraft, earthquake, vessel or storm (field order: FIELDS)."""
-    return _ROW[e.kind](e)
+    if e.kind == "earthquake":
+        return _earthquake_row(e)
+    return MOVER_ROW[e.kind](
+        e.entity_id, e.lon, e.lat, e.alt_m, e.speed_ms, e.heading_deg,
+        e.observed_at.timestamp(), e.attrs,
+    )  # fmt: skip
 
 
 class LiveState:
@@ -151,7 +160,7 @@ class LiveState:
         if held is not None and version < held:
             return
         eid = e.entity_id
-        self._rows[kind][eid] = _ROW[kind](e)
+        self._rows[kind][eid] = live_row(e)
         self._version[kind][eid] = version
         self._seen[kind][eid] = seen
         if kind == "storm":
