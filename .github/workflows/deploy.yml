@@ -17,11 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.2.0
+        # Pinned by commit: appleboy/ssh-action v1.2.0. A tag can be moved; a SHA can't.
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
+          # SHA256 host-key fingerprint: refuse to deploy to an impostor host.
+          # See docs/deploy.md ("GitHub secrets") for how to get it.
+          fingerprint: ${{ secrets.DEPLOY_FINGERPRINT }}
           script_stop: true
           script: |
             cd ~/living-earth

@@ -11,22 +11,33 @@ stack, CI workflows and `infra/backup.sh` are already written and tested.
    curl -fsSL https://get.docker.com | sh
    usermod -aG docker "$USER"   # then log out and back in
    ```
-3. Firewall: allow only 22, 80, 443 (tcp) and 443 (udp).
+3. Add 4 GB of swap. Hetzner images ship with none, and every deploy builds
+   the web image (`npm ci` + `vite build`, Node heap capped at 1 GB in
+   `web/Dockerfile`) on this box next to ~3.4 GB of container memory limits.
+   Without swap a build spike can make the OOM killer take Postgres.
+   ```bash
+   sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile
+   sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swappiness.conf && sudo sysctl --system
+   free -h   # Swap: 4.0Gi
+   ```
+4. Firewall: allow only 22, 80, 443 (tcp) and 443 (udp).
    ```bash
    ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw enable
    ```
-4. Clone the repo to `~/living-earth` (the deploy workflow `cd`s there).
+5. Clone the repo to `~/living-earth` (the deploy workflow `cd`s there).
    For a private repo, add a read-only deploy key first.
    ```bash
    git clone git@github.com:<you>/<repo>.git ~/living-earth
    ```
-5. Create `~/living-earth/.env` from `.env.example`:
+6. Create `~/living-earth/.env` from `.env.example`:
    ```
    POSTGRES_PASSWORD=<long random, e.g. openssl rand -hex 24>
    SITE_ADDRESS=earth.example.com
    ```
    Leave `HTTP_PORT` / `HTTPS_PORT` unset (defaults 80 / 443).
-6. First start (later deploys do this automatically):
+7. First start (later deploys do this automatically):
    ```bash
    cd ~/living-earth
    docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --build
@@ -49,6 +60,21 @@ Repo -> Settings -> Secrets and variables -> Actions -> New repository secret:
 | `DEPLOY_HOST` | server IP or hostname |
 | `DEPLOY_USER` | SSH user (the one that owns `~/living-earth` and is in the `docker` group) |
 | `DEPLOY_SSH_KEY` | private key (full PEM/OpenSSH text) whose public half is in that user's `~/.ssh/authorized_keys`. Use a dedicated key. |
+| `DEPLOY_FINGERPRINT` | the server's SSH host-key fingerprint, `SHA256:...` (see below). The deploy refuses to connect if it doesn't match. |
+
+Get the fingerprint, ideally on the server itself (from your laptop the
+`ssh-keyscan` answer is only as trustworthy as the network path):
+
+```bash
+# On the server: the ed25519 host key's SHA256 fingerprint
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+# Or from your laptop, then compare with what the server prints:
+ssh-keyscan -t ed25519 <server-ip> 2>/dev/null | ssh-keygen -lf -
+```
+
+Both print `256 SHA256:AbC...xyz ... (ED25519)`. Store only the
+`SHA256:AbC...xyz` part as `DEPLOY_FINGERPRINT`. If you rebuild the server,
+its host key changes: update the secret or deploys will fail (that is the point).
 
 A push to `main` runs the tests, then SSHes in and runs `git pull --ff-only`
 plus `docker compose ... up -d --build`.
@@ -81,7 +107,21 @@ tables), `pg_restore --clean --if-exists -d living` the dump, and
 `gunzip -c fetches-<ts>.csv.gz | psql ... -c "\copy fetches FROM STDIN WITH CSV HEADER"`.
 Copy `backups/` off the server occasionally; it lives on the same disk.
 
-## 5. Uptime checks (UptimeRobot, free)
+## 5. Gap report (after the 7-day soak)
+
+The Python image ships `scripts/`, and the `api` container already has
+`DATABASE_URL`, so run the report in place:
+
+```bash
+cd ~/living-earth
+docker compose --env-file .env -f infra/docker-compose.prod.yml exec api \
+  python scripts/gap_report.py --since 2026-12-20T00:00Z --until 2026-12-27T00:00Z
+```
+
+Container logs rotate at 3 x 10 MB per service (`x-logging` in the compose
+file), so read them with `docker compose ... logs --since 24h <service>`.
+
+## 6. Uptime checks (UptimeRobot, free)
 
 Create two HTTP(s) monitors, 5 min interval, email alert to you:
 
