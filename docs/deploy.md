@@ -53,6 +53,8 @@ once DNS resolves and ports 80/443 are reachable; the domain is the
 
 ## 3. GitHub Actions deploy
 
+Auto-deploy is off until you turn it on: under Repo -> Settings -> Secrets and variables -> Actions -> Variables, add `DEPLOY_ENABLED` = `true` once the secrets below are set.
+
 Repo -> Settings -> Secrets and variables -> Actions -> New repository secret:
 
 | Secret | Value |
