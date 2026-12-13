@@ -207,13 +207,17 @@ async def test_storm_no_longer_current_gets_an_ended_event():
         _, fetch, _ = collector(c, redis)
         [live] = await fetch()
         respx.get(EVENTLIST_URL).respond(200, json=eventlist(current=()))
-        [ended] = await fetch()
+        assert await fetch() == []  # absent once: maybe a glitch, wait
+        [ended] = await fetch()  # absent twice in a row: it has ended
         assert await fetch() == []  # said once
+        assert await redis.hgetall("gdacs:storms") == {}
     assert ended.entity_id == CHAMPI and ended.kind == "storm"
     assert (ended.lon, ended.lat) == (live.lon, live.lat)
     assert ended.attrs["ended"] is True
     assert ended.attrs["name"] == "CHAMPI-26"
-    assert ended.attrs["updated"] == NOW.isoformat()
+    # Stamped with the last GDACS update, so a later record at that update or
+    # newer can still replace it.
+    assert ended.attrs["updated"] == "2026-10-26T22:00:19+00:00"
 
 
 @respx.mock
@@ -224,6 +228,7 @@ async def test_204_ends_every_current_storm():
         _, fetch, _ = collector(c, redis)
         await fetch()
         respx.get(EVENTLIST_URL).respond(204)
+        assert await fetch() == []
         [ended] = await fetch()
     assert ended.attrs["ended"] is True
 
@@ -283,4 +288,22 @@ async def test_unreadable_state_entry_is_treated_as_unknown():
     async with httpx.AsyncClient() as c:
         _, fetch, _ = collector(c, redis)
         assert len(await fetch()) == 1
+    assert gr.call_count == 1
+
+
+@respx.mock
+async def test_one_missing_list_is_a_glitch_not_an_end():
+    _, gr = mock(eventlist())
+    redis = fakeredis.aioredis.FakeRedis()
+    async with httpx.AsyncClient() as c:
+        _, fetch, _ = collector(c, redis)
+        assert len(await fetch()) == 1
+        respx.get(EVENTLIST_URL).respond(204)
+        assert await fetch() == []  # no ended
+        respx.get(EVENTLIST_URL).respond(200, json=eventlist())  # same datemodified
+        assert await fetch() == []  # nothing changed: no event, no geometry call
+        assert CHAMPI.encode() in await redis.hgetall("gdacs:storms")
+        # the absence count was reset: one more missing poll still ends nothing
+        respx.get(EVENTLIST_URL).respond(204)
+        assert await fetch() == []
     assert gr.call_count == 1

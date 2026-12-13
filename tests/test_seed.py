@@ -173,7 +173,7 @@ def storm(eid: str, updated_age_h: float, ended: bool = False) -> Event:
 async def test_seed_loads_live_storms(db_url):
     c = await asyncpg.connect(db_url)
     await store_events(
-        c, [storm("a", 1), storm("old", 7), storm("done", 1, ended=True)]
+        c, [storm("a", 1), storm("old", 10), storm("done", 1, ended=True)]
     )
     await c.close()
     live = LiveState()

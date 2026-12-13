@@ -436,3 +436,13 @@ async def test_writer_stores_storms_from_stream(redis, pool):
     async with pool.acquire() as c:
         assert await c.fetchval("SELECT count(*) FROM storms") == 1
     assert (await redis.xpending(stream_key("storm"), GROUP))["pending"] == 0
+
+
+async def test_storm_record_at_the_ended_update_replaces_the_ended_row(conn):
+    d = T0 + timedelta(hours=3)
+    await store_events(conn, [storm(T0, d)])
+    await store_events(conn, [storm(T0, d, ended=True)])
+    assert json.loads(await conn.fetchval("SELECT data FROM storms"))["ended"] is True
+    await store_events(conn, [storm(T0, d)])  # current again, same datemodified
+    data = json.loads(await conn.fetchval("SELECT data FROM storms"))
+    assert "ended" not in data

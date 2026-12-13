@@ -27,7 +27,9 @@ AIRCRAFT_TTL_S = 900.0
 EARTHQUAKE_TTL_S = 24 * 3600.0
 VESSEL_TTL_S = 1800.0
 FIRE_TTL_S = 24 * 3600.0  # a detection counts in its cell for 24 h
-STORM_TTL_S = 6 * 3600.0  # after GDACS's last update (it revises every ~6 h)
+STORM_TTL_S = (
+    9 * 3600.0
+)  # after GDACS's last update (it revises every ~6 h, sometimes late)
 
 
 def _num(v: Any, digits: int) -> float | None:
@@ -136,7 +138,9 @@ class LiveState:
             if e.attrs.get("ended") is True:
                 self._end_storm(e.entity_id, version)
                 return
-            if self._storm_ended.get(e.entity_id, -math.inf) >= version:
+            # An end is stamped with the storm's last update: a record at that
+            # update or newer (GDACS lists it again) brings the storm back.
+            if self._storm_ended.get(e.entity_id, -math.inf) > version:
                 return
         held = self._version[kind].get(e.entity_id)
         if held is not None and version < held:

@@ -119,7 +119,7 @@ async def seed_live_state(
 ) -> dict[str, int]:
     """Load the latest row per aircraft (last 15 min), vessels (30 min) and quakes
     (24 h), every fire detection of the last 24 h, and storms updated in the last
-    6 h that have not ended.
+    9 h (STORM_TTL_S) that have not ended.
 
     Never raises: if Postgres is unreachable or a query fails, log and leave state as is.
     """

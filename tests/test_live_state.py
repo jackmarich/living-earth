@@ -359,14 +359,14 @@ def test_storm_fields_row_and_data():
     assert s.storm("nope") is None
 
 
-def test_storm_expires_6h_after_its_last_gdacs_update():
+def test_storm_expires_9h_after_its_last_gdacs_update():
     s = LiveState()
     # advisory 18:00, published by GDACS at 22:00: counts from the update
     s.apply(storm(t=T, updated=T + timedelta(hours=4)))
-    s.expire(T + timedelta(hours=9, minutes=59))
+    s.expire(T + timedelta(hours=4 + 8, minutes=59))
     assert s.counts()["storm"] == 1
     s.drain_changes()
-    s.expire(T + timedelta(hours=10, seconds=1))
+    s.expire(T + timedelta(hours=4 + 9, seconds=1))
     assert s.counts()["storm"] == 0 and s.storms() == []
     assert s.drain_changes()["layers"]["storm"]["remove"] == ["1001338"]
 
@@ -399,3 +399,13 @@ def test_ended_storm_never_seen_is_harmless():
     s.apply(storm(ended=True))
     assert s.counts()["storm"] == 0
     assert s.drain_changes()["layers"] == {}
+
+
+def test_record_at_the_ended_markers_update_revives_the_storm():
+    s = LiveState()
+    d = T + timedelta(hours=4)
+    s.apply(storm(t=T, updated=d))
+    s.apply(storm(t=T, updated=d, ended=True))  # stamped with the last update D
+    assert s.counts()["storm"] == 0
+    s.apply(storm(t=T, updated=d))  # current again, same datemodified
+    assert s.counts()["storm"] == 1 and s.storm("1001338") is not None

@@ -7,9 +7,12 @@ are none, which is the normal case most of the year: a successful empty poll.
 GDACS revises a storm about every 6 h. A Redis hash (`gdacs:storms`) remembers,
 per current storm, the `datemodified` last emitted and that event, so:
 - a storm whose `datemodified` is unchanged costs no geometry call and emits
-  nothing (the live state keeps it 6 h after its last update);
-- a storm that was current and no longer is (or the list is empty) gets one
-  last event with `ended: true`, so the live state drops it at once.
+  nothing (the live state keeps it 9 h after its last update);
+- a storm absent from 2 successful polls in a row (no longer current, or the
+  list is empty) gets one last event with `ended: true`, so the live state
+  drops it at once. One missing list is treated as a glitch. The ended event
+  keeps the storm's last GDACS update time, so if GDACS lists the storm again
+  with the same (or a newer) `datemodified`, that record replaces the end.
 
 The geometry (`getgeometry`) gives the track as `Point_Polygon_Point_N` features
 (a small circle around each 6-hourly fix, labelled "DD/MM HH:MM UTC"; fixes
@@ -43,7 +46,8 @@ USER_AGENT = "Mozilla/5.0 (compatible; living-earth/2; +https://earth.jackmarich
 GDACS_INTERVAL_S = 900.0
 LOOKBACK_DAYS = 10
 TIMEOUT_S = 60.0
-STATE_KEY = "gdacs:storms"  # hash: eventid -> {"modified": ..., "event": fields}
+STATE_KEY = "gdacs:storms"  # eventid -> {"modified", "event": fields, "missing": n}
+ENDED_AFTER_MISSING = 2  # successful polls in a row without the storm
 CONE_MAX_POINTS = 200
 
 _FIX_LABEL = re.compile(r"(\d{1,2})/(\d{1,2})\s+(\d{1,2}):(\d{2})")
@@ -366,6 +370,8 @@ def make_collector(
             modified = str(item["props"].get("datemodified") or "")
             prev = held.get(eid)
             if prev is not None and modified and prev.get("modified") == modified:
+                if prev.get("missing"):  # back after a glitch: reset the count
+                    keep[eid] = json.dumps({**prev, "missing": 0})
                 continue
             params = {"eventtype": "TC", "eventid": eid}
             if item["episode"] is not None:
@@ -378,13 +384,21 @@ def make_collector(
                 continue
             out.append(e)
             keep[eid] = json.dumps({"modified": modified, "event": e.to_fields()})
-        gone = [eid for eid in held if eid not in current]
-        for eid in gone:
+        gone: list[str] = []
+        for eid, prev in held.items():
+            if eid in current:
+                continue
+            missing = int(prev.get("missing") or 0) + 1
+            if missing < ENDED_AFTER_MISSING:
+                keep[eid] = json.dumps({**prev, "missing": missing})
+                continue
+            gone.append(eid)
             try:
-                last = Event.from_fields(held[eid]["event"])
+                last = Event.from_fields(prev["event"])
             except (KeyError, TypeError, ValueError):
                 continue
-            attrs = {**last.attrs, "ended": True, "updated": now.isoformat()}
+            # `updated` stays the last datemodified (see the module docstring).
+            attrs = {**last.attrs, "ended": True}
             out.append(replace(last, received_at=now, attrs=attrs))
         async with redis.pipeline(transaction=True) as pipe:
             if keep:
