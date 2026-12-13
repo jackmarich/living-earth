@@ -1,0 +1,29 @@
+.globe {
+  position: absolute;
+  inset: 0;
+  outline: none;
+  /* Space behind the globe: a faint star field over a deep blue-black glow. */
+  background:
+    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.55), transparent 60%),
+    radial-gradient(1px 1px at 27% 72%, rgba(255, 255, 255, 0.35), transparent 60%),
+    radial-gradient(1px 1px at 44% 9%, rgba(255, 255, 255, 0.4), transparent 60%),
+    radial-gradient(1px 1px at 63% 84%, rgba(255, 255, 255, 0.3), transparent 60%),
+    radial-gradient(1px 1px at 78% 22%, rgba(255, 255, 255, 0.5), transparent 60%),
+    radial-gradient(1px 1px at 91% 61%, rgba(255, 255, 255, 0.35), transparent 60%),
+    radial-gradient(1.5px 1.5px at 6% 88%, rgba(180, 200, 255, 0.45), transparent 60%),
+    radial-gradient(1.5px 1.5px at 86% 93%, rgba(180, 200, 255, 0.35), transparent 60%),
+    radial-gradient(ellipse at 50% 50%, #0b1426 0%, #05080f 55%, #020306 100%);
+}
+
+.globe .maplibregl-ctrl-attrib {
+  background: rgba(8, 12, 20, 0.6);
+  color: #6b778c;
+}
+
+.globe .maplibregl-ctrl-attrib a {
+  color: #8a97ad;
+}
+
+.globe .maplibregl-ctrl-attrib-button {
+  filter: invert(0.8);
+}

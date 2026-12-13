@@ -1,0 +1,118 @@
+{
+  "version": 8,
+  "name": "Living Earth Dark",
+  "projection": { "type": "globe" },
+  "sky": {
+    "sky-color": "#04070f",
+    "horizon-color": "#16294a",
+    "fog-color": "#0a1322",
+    "sky-horizon-blend": 0.6,
+    "horizon-fog-blend": 0.4,
+    "fog-ground-blend": 0.8,
+    "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.55, 5, 0.4, 8, 0]
+  },
+  "sources": {
+    "openfreemap": {
+      "type": "vector",
+      "url": "https://tiles.openfreemap.org/planet",
+      "attribution": "<a href=\"https://openfreemap.org\" target=\"_blank\">OpenFreeMap</a> <a href=\"https://www.openmaptiles.org/\" target=\"_blank\">&copy; OpenMapTiles</a> Data from <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">OpenStreetMap</a>"
+    }
+  },
+  "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "land",
+      "type": "background",
+      "paint": { "background-color": "#18202e" }
+    },
+    {
+      "id": "ice",
+      "type": "fill",
+      "source": "openfreemap",
+      "source-layer": "landcover",
+      "filter": ["==", ["get", "class"], "ice"],
+      "paint": { "fill-color": "#1a2230", "fill-opacity": 0.7 }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "openfreemap",
+      "source-layer": "water",
+      "filter": ["!=", ["get", "brunnel"], "tunnel"],
+      "paint": { "fill-color": "#080e1a", "fill-antialias": true }
+    },
+    {
+      "id": "boundary-state",
+      "type": "line",
+      "source": "openfreemap",
+      "source-layer": "boundary",
+      "minzoom": 4,
+      "filter": ["all", ["==", ["get", "admin_level"], 4], ["!=", ["get", "maritime"], 1]],
+      "paint": {
+        "line-color": "#2a3547",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 4, 0.4, 8, 0.8],
+        "line-dasharray": [2, 2],
+        "line-opacity": 0.6
+      }
+    },
+    {
+      "id": "boundary-country",
+      "type": "line",
+      "source": "openfreemap",
+      "source-layer": "boundary",
+      "filter": [
+        "all",
+        ["==", ["get", "admin_level"], 2],
+        ["!=", ["get", "maritime"], 1],
+        ["!=", ["get", "disputed"], 1]
+      ],
+      "layout": { "line-join": "round" },
+      "paint": {
+        "line-color": "#36455e",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 0, 0.4, 4, 0.9, 8, 1.4],
+        "line-opacity": 0.8
+      }
+    },
+    {
+      "id": "label-country",
+      "type": "symbol",
+      "source": "openfreemap",
+      "source-layer": "place",
+      "minzoom": 2.5,
+      "maxzoom": 7,
+      "filter": ["==", ["get", "class"], "country"],
+      "layout": {
+        "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 2.5, 9, 6, 13],
+        "text-transform": "uppercase",
+        "text-letter-spacing": 0.18,
+        "text-max-width": 8
+      },
+      "paint": {
+        "text-color": "#4f5d74",
+        "text-halo-color": "#0b111c",
+        "text-halo-width": 1
+      }
+    },
+    {
+      "id": "label-city",
+      "type": "symbol",
+      "source": "openfreemap",
+      "source-layer": "place",
+      "minzoom": 5,
+      "filter": ["==", ["get", "class"], "city"],
+      "layout": {
+        "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 5, 10, 10, 13],
+        "text-max-width": 8
+      },
+      "paint": {
+        "text-color": "#44526a",
+        "text-halo-color": "#0b111c",
+        "text-halo-width": 1
+      }
+    }
+  ]
+}
