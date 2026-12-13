@@ -6,7 +6,7 @@ import { useLive } from '../live/useLive'
 import type { Kind } from '../live/protocol'
 import { MotionExtension } from '../motion/MotionExtension'
 import { AircraftMotion } from '../layers/aircraftMotion'
-import { AIRCRAFT_LAYER_ID, aircraftLayers } from '../layers/aircraftLayer'
+import { AIRCRAFT_LAYER_ID, aircraftMainLayer, aircraftOverlays } from '../layers/aircraftLayer'
 import { QUAKE_LAYER_ID, quakeLayers } from '../layers/quakeLayer'
 import { Header } from '../ui/Header'
 import { LayersPanel } from '../ui/LayersPanel'
@@ -116,12 +116,22 @@ export function GlobePage() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [trackData, acSelected, ac, acVersion])
 
-  const acLayers = useMemo(
+  // The 10k-instance layer depends on data and visibility only; a selection
+  // change or track poll rebuilds just the small overlay layers.
+  const acMain = useMemo(
+    () => aircraftMainLayer({ store: ac, motion, extension: extensions.arrow, version: acVersion, visible: showAc }),
+    [ac, motion, extensions, acVersion, showAc],
+  )
+  const acOverlays = useMemo(
     () =>
-      aircraftLayers({
-        store: ac, motion, extensions, version: acVersion, visible: showAc, selectedSlot: acSelected, track,
+      aircraftOverlays({
+        store: ac, motion, extension: extensions.ring, version: acVersion, visible: showAc, selectedSlot: acSelected, track,
       }),
     [ac, motion, extensions, acVersion, showAc, acSelected, track],
+  )
+  const acLayers = useMemo(
+    () => [acOverlays.track, acMain, acOverlays.ring].filter((l): l is NonNullable<typeof l> => l !== null),
+    [acMain, acOverlays],
   )
   const eqLayers = useMemo(
     () => quakeLayers({ store: eq, version: eqVersion, visible: showEq, nowSec: ageNow, selectedSlot: eqSelected }),

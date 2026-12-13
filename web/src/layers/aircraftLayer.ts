@@ -82,12 +82,22 @@ function iconAtlas() {
   return atlas
 }
 
-export interface AircraftLayerOptions {
+export interface AircraftMainOptions {
   store: KindStore
   motion: AircraftMotion
-  /** Stable extension instances: `arrow` with orient: true, `ring` without. */
-  extensions: { arrow: MotionExtension; ring: MotionExtension }
-  /** KindStore version; a new value rebuilds the attributes. */
+  /** Stable MotionExtension instance with orient: true. */
+  extension: MotionExtension
+  /** KindStore version; a new value re-runs the accessors (updateTriggers). */
+  version: number
+  visible: boolean
+}
+
+export interface AircraftOverlayOptions {
+  store: KindStore
+  motion: AircraftMotion
+  /** Stable MotionExtension instance without orient. */
+  extension: MotionExtension
+  /** KindStore version (the ring glides with its plane). */
   version: number
   visible: boolean
   /** Slot of the selected plane (gets a ring that follows it), or null. */
@@ -96,102 +106,128 @@ export interface AircraftLayerOptions {
   track: [number, number][] | null
 }
 
-export function aircraftLayers(o: AircraftLayerOptions): Layer[] {
-  const { store, motion } = o
+const ACCESSORS = [
+  'getPosition', 'getGlideFrom', 'getSpeed', 'getHeading', 'getObservedAt', 'getGlideStart',
+  'getColor', 'getSize', 'getIcon',
+] as const
+
+/**
+ * `data` for the main layer: one `{length}` object per store, replaced only when
+ * the slot high-water mark moves. Changes of row contents go through
+ * `updateTriggers` instead, so deck.gl never treats them as a brand-new dataset.
+ */
+const dataFor = new WeakMap<KindStore, { length: number }>()
+function stableData(store: KindStore): { length: number } {
+  let d = dataFor.get(store)
+  if (!d || d.length !== store.length) {
+    d = { length: store.length }
+    dataFor.set(store, d)
+  }
+  return d
+}
+
+const alive = (store: KindStore, i: number) =>
+  store.alive[i] === 1 && Number.isFinite(store.num.lon[i]) && Number.isFinite(store.num.lat[i])
+
+function motionAccessors(store: KindStore, motion: AircraftMotion, slots: number[] | null) {
   const n = store.num
   const pos: [number, number, number] = [0, 0, 0]
   const from: [number, number] = [0, 0]
-  const alive = (i: number) => store.alive[i] === 1 && Number.isFinite(n.lon[i]) && Number.isFinite(n.lat[i])
+  const s = (index: number) => (slots ? slots[index] : index)
+  return {
+    getPosition: (_: Row, { index }: { index: number }) => {
+      const i = s(index)
+      if (!alive(store, i)) return [0, 0, 0] as [number, number, number]
+      pos[0] = n.lon[i]
+      pos[1] = n.lat[i]
+      return pos
+    },
+    getGlideFrom: (_: Row, { index }: { index: number }) => {
+      const i = s(index)
+      const ok = Number.isFinite(motion.glideFromLon[i])
+      from[0] = ok ? motion.glideFromLon[i] : alive(store, i) ? n.lon[i] : 0
+      from[1] = ok ? motion.glideFromLat[i] : alive(store, i) ? n.lat[i] : 0
+      return from
+    },
+    getSpeed: (_: Row, { index }: { index: number }) => aircraftSpeed(store, s(index)),
+    getHeading: (_: Row, { index }: { index: number }) => n.heading_deg[s(index)],
+    getObservedAt: (_: Row, { index }: { index: number }) => n.t[s(index)],
+    getGlideStart: (_: Row, { index }: { index: number }) => motion.glideStart[s(index)] ?? Number.NaN,
+  }
+}
+
+/**
+ * The aircraft IconLayer. Memoize it on (version, visible) only: selection and
+ * track changes live in `aircraftOverlays` and must not rebuild 10k instances.
+ */
+export function aircraftMainLayer(o: AircraftMainOptions): Layer {
+  const { store, motion } = o
+  const n = store.num
   const hasHeading = (i: number) => n.on_ground[i] !== 1 && Number.isFinite(n.heading_deg[i])
-
-  const motionProps = (slots: number[] | null) => {
-    const s = (index: number) => (slots ? slots[index] : index)
-    return {
-      getPosition: (_: Row, { index }: { index: number }) => {
-        const i = s(index)
-        if (!alive(i)) return [0, 0, 0] as [number, number, number]
-        pos[0] = n.lon[i]
-        pos[1] = n.lat[i]
-        return pos
-      },
-      getGlideFrom: (_: Row, { index }: { index: number }) => {
-        const i = s(index)
-        const ok = Number.isFinite(motion.glideFromLon[i])
-        from[0] = ok ? motion.glideFromLon[i] : alive(i) ? n.lon[i] : 0
-        from[1] = ok ? motion.glideFromLat[i] : alive(i) ? n.lat[i] : 0
-        return from
-      },
-      getSpeed: (_: Row, { index }: { index: number }) => aircraftSpeed(store, s(index)),
-      getHeading: (_: Row, { index }: { index: number }) => n.heading_deg[s(index)],
-      getObservedAt: (_: Row, { index }: { index: number }) => n.t[s(index)],
-      getGlideStart: (_: Row, { index }: { index: number }) => motion.glideStart[s(index)] ?? Number.NaN,
-    }
-  }
-
   const { canvas, mapping } = iconAtlas()
-  const layers: Layer[] = []
+  const updateTriggers = Object.fromEntries(ACCESSORS.map((a) => [a, o.version]))
+  return new IconLayer<Row, MotionExtensionProps<Row>>({
+    id: AIRCRAFT_LAYER_ID,
+    data: stableData(store),
+    visible: o.visible,
+    pickable: true,
+    iconAtlas: canvas as unknown as string,
+    iconMapping: mapping,
+    getIcon: (_: Row, { index }: { index: number }) => (hasHeading(index) ? 'arrow' : 'dot'),
+    getSize: (_: Row, { index }: { index: number }) =>
+      !alive(store, index) ? 0 : hasHeading(index) ? ARROW_M : DOT_M,
+    sizeUnits: 'meters',
+    sizeMinPixels: MIN_PX,
+    sizeMaxPixels: MAX_PX,
+    getColor: (_: Row, { index }: { index: number }) => {
+      if (!alive(store, index)) return [0, 0, 0, 0]
+      const ground = n.on_ground[index] === 1
+      const c = altitudeColor(ground ? 0 : n.alt_m[index])
+      return [c[0], c[1], c[2], ground ? 150 : 240]
+    },
+    getAngle: 0,
+    ...motionAccessors(store, motion, null),
+    updateTriggers,
+    parameters: NO_DEPTH,
+    extensions: [o.extension],
+  })
+}
 
+/** The selected plane's track (drawn under the planes) and ring (over them). */
+export function aircraftOverlays(o: AircraftOverlayOptions): { track: Layer | null; ring: Layer | null } {
+  const { store } = o
+  let track: Layer | null = null
+  let ring: Layer | null = null
   if (o.visible && o.track && o.track.length > 1) {
-    layers.push(
-      new PathLayer<[number, number][]>({
-        id: 'aircraft-track',
-        data: [o.track],
-        getPath: (p) => p,
-        getColor: [200, 225, 255, 70],
-        getWidth: 1.5,
-        widthUnits: 'pixels',
-        jointRounded: true,
-        capRounded: true,
-        parameters: NO_DEPTH,
-      }),
-    )
-  }
-
-  layers.push(
-    new IconLayer<Row, MotionExtensionProps<Row>>({
-      id: AIRCRAFT_LAYER_ID,
-      data: { length: store.length },
-      visible: o.visible,
-      pickable: true,
-      iconAtlas: canvas as unknown as string,
-      iconMapping: mapping,
-      getIcon: (_: Row, { index }: { index: number }) => (hasHeading(index) ? 'arrow' : 'dot'),
-      getSize: (_: Row, { index }: { index: number }) =>
-        !alive(index) ? 0 : hasHeading(index) ? ARROW_M : DOT_M,
-      sizeUnits: 'meters',
-      sizeMinPixels: MIN_PX,
-      sizeMaxPixels: MAX_PX,
-      getColor: (_: Row, { index }: { index: number }) => {
-        if (!alive(index)) return [0, 0, 0, 0]
-        const ground = n.on_ground[index] === 1
-        const c = altitudeColor(ground ? 0 : n.alt_m[index])
-        return [c[0], c[1], c[2], ground ? 150 : 240]
-      },
-      getAngle: 0,
-      ...motionProps(null),
+    track = new PathLayer<[number, number][]>({
+      id: 'aircraft-track',
+      data: [o.track],
+      getPath: (p) => p,
+      getColor: [200, 225, 255, 70],
+      getWidth: 1.5,
+      widthUnits: 'pixels',
+      jointRounded: true,
+      capRounded: true,
       parameters: NO_DEPTH,
-      extensions: [o.extensions.arrow],
-    }),
-  )
-
+    })
+  }
   if (o.visible && o.selectedSlot != null && store.alive[o.selectedSlot]) {
     const slots = [o.selectedSlot]
-    layers.push(
-      new ScatterplotLayer<Row, MotionExtensionProps<Row>>({
-        id: 'aircraft-selected',
-        data: slots,
-        stroked: true,
-        filled: false,
-        radiusUnits: 'pixels',
-        getRadius: 14,
-        lineWidthUnits: 'pixels',
-        getLineWidth: 1.25,
-        getLineColor: [235, 242, 255, 220],
-        ...motionProps(slots),
-        parameters: NO_DEPTH,
-        extensions: [o.extensions.ring],
-      }),
-    )
+    ring = new ScatterplotLayer<Row, MotionExtensionProps<Row>>({
+      id: 'aircraft-selected',
+      data: slots,
+      stroked: true,
+      filled: false,
+      radiusUnits: 'pixels',
+      getRadius: 14,
+      lineWidthUnits: 'pixels',
+      getLineWidth: 1.25,
+      getLineColor: [235, 242, 255, 220],
+      ...motionAccessors(store, o.motion, slots),
+      updateTriggers: Object.fromEntries(ACCESSORS.slice(0, 6).map((a) => [a, o.version])),
+      parameters: NO_DEPTH,
+      extensions: [o.extension],
+    })
   }
-  return layers
+  return { track, ring }
 }
