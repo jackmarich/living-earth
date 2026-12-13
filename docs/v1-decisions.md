@@ -49,5 +49,5 @@ Recorded during the v1 build (2026-12-12/13). Rulings are calls made on the auth
 - Task 13: minor (deferred): smoke test fixed 1.5 s collector sleep (flake risk); snapshot loop KeyError on absent layer; tasks not cancelled in finally; odd id/entity_id hedge; screenshot not inspected for location (controller: it's Europe-wide view, no author location).
 - Task 13: minor (deferred): --source help text stale ("all in the table").
 - Final: minor (deferred): cached snapshot carries stale server_time (client offset seeds low until EMA converges) — set server_time at send.
-- Final: minor (deferred): deploy.yml `script_stop: true` may be ignored by ssh-action v1.2.0 — add `set -e` to the script before first deploy.
+- Final: minor (resolved): deploy.yml `script_stop: true` may be ignored by ssh-action v1.2.0 — the script now starts with `set -eu`.
 - Final: minor (deferred): CSP connect-src `wss:` allows any host; tighten to the domain at deploy.

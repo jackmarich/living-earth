@@ -97,4 +97,4 @@ One VPS, Docker Compose behind Caddy, CI to deploy. See [`docs/deploy.md`](docs/
 
 ## License
 
-Code: MIT. Data belongs to its providers under the terms above; adsb.fi data is for personal, non-commercial use.
+Code: [MIT](LICENSE). Data belongs to its providers under the terms above; adsb.fi data is for personal, non-commercial use.
