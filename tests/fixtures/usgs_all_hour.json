@@ -1,0 +1,221 @@
+{
+ "type": "FeatureCollection",
+ "metadata": {
+  "generated": 1797138087000,
+  "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson",
+  "title": "USGS All Earthquakes, Past Hour",
+  "status": 200,
+  "api": "2.8.2",
+  "count": 5
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 1.37,
+    "place": "14 km N of Ocotillo Wells, CA",
+    "time": 1797137521480,
+    "updated": 1797137723105,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/ci41589496",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/ci41589496.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "automatic",
+    "tsunami": 0,
+    "sig": 29,
+    "net": "ci",
+    "code": "41589496",
+    "ids": ",ci41589496,",
+    "sources": ",ci,",
+    "types": ",nearby-cities,origin,phase-data,scitech-link,",
+    "nst": 66,
+    "dmin": 0.1189,
+    "rms": 0.2,
+    "gap": 35,
+    "magType": "ml",
+    "type": "earthquake",
+    "title": "M 1.4 - 14 km N of Ocotillo Wells, CA"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.14283,
+     33.26683,
+     8.78
+    ]
+   },
+   "id": "ci41589496"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 0.89,
+    "place": "5 km NNE of Moreno Valley, CA",
+    "time": 1797137116960,
+    "updated": 1797137329553,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/ci41589488",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/ci41589488.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "automatic",
+    "tsunami": 0,
+    "sig": 12,
+    "net": "ci",
+    "code": "41589488",
+    "ids": ",ci41589488,",
+    "sources": ",ci,",
+    "types": ",nearby-cities,origin,phase-data,",
+    "nst": 28,
+    "dmin": 0.02789,
+    "rms": 0.16,
+    "gap": 73,
+    "magType": "ml",
+    "type": "earthquake",
+    "title": "M 0.9 - 5 km NNE of Moreno Valley, CA"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -117.20033,
+     33.96333,
+     12.84
+    ]
+   },
+   "id": "ci41589488"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 0.86,
+    "place": "22 km SW of New Idria, CA",
+    "time": 1797136615080,
+    "updated": 1797136711440,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/nc75477581",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/nc75477581.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "automatic",
+    "tsunami": 0,
+    "sig": 11,
+    "net": "nc",
+    "code": "75477581",
+    "ids": ",nc75477581,",
+    "sources": ",nc,",
+    "types": ",nearby-cities,origin,phase-data,",
+    "nst": 10,
+    "dmin": 0.06709,
+    "rms": 0.04,
+    "gap": 134,
+    "magType": "md",
+    "type": "earthquake",
+    "title": "M 0.9 - 22 km SW of New Idria, CA"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -120.839668273926,
+     36.2755012512207,
+     7.42999982833862
+    ]
+   },
+   "id": "nc75477581"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 2.01,
+    "place": "13 km NE of Walker Lake, Nevada",
+    "time": 1797136152360,
+    "updated": 1797136302337,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/nn00928172",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/nn00928172.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "automatic",
+    "tsunami": 0,
+    "sig": 62,
+    "net": "nn",
+    "code": "00928172",
+    "ids": ",nn00928172,",
+    "sources": ",nn,",
+    "types": ",origin,phase-data,",
+    "nst": 18,
+    "dmin": 0.131,
+    "rms": 0.2992,
+    "gap": 71,
+    "magType": "ml",
+    "type": "earthquake",
+    "title": "M 2.0 - 13 km NE of Walker Lake, Nevada"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -118.6316,
+     38.7283,
+     0.0229
+    ]
+   },
+   "id": "nn00928172"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": null,
+    "place": "7 km W of Cobb, CA",
+    "time": 1797135934830,
+    "updated": 1797136032433,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/nc75477576",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/nc75477576.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "automatic",
+    "tsunami": 0,
+    "sig": 18,
+    "net": "nc",
+    "code": "75477576",
+    "ids": ",nc75477576,",
+    "sources": ",nc,",
+    "types": ",nearby-cities,origin,phase-data,",
+    "nst": 19,
+    "dmin": 0.01166,
+    "rms": 0.02,
+    "gap": 54,
+    "magType": "md",
+    "type": "earthquake",
+    "title": "M 1.1 - 7 km W of Cobb, CA"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -122.806167602539,
+     38.8346672058105,
+     2.07999992370605
+    ]
+   },
+   "id": "nc75477576"
+  }
+ ],
+ "bbox": [
+  -122.80616760254,
+  33.26683,
+  0.0229,
+  -116.14283,
+  38.83466720581,
+  12.84
+ ]
+}
