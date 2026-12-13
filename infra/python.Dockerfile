@@ -1,4 +1,4 @@
-# One image for collectors, writer and api; the compose file picks the command.
+# One image for collectors, writer, analytics and api; the compose file picks the command.
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
@@ -17,6 +17,7 @@ COPY shared ./shared
 COPY collectors ./collectors
 COPY writer ./writer
 COPY api ./api
+COPY analytics ./analytics
 # Operator tools, e.g. `docker compose ... exec api python scripts/gap_report.py`.
 COPY scripts ./scripts
 COPY infra/db ./infra/db

@@ -90,7 +90,7 @@ async def test_migrate_idempotent(db_url):
     c = await asyncpg.connect(db_url)
     try:
         assert await migrate(c) == [
-            "001_init", "002_fires", "003_storms", "004_replay",
+            "001_init", "002_fires", "003_storms", "004_replay", "005_anomalies",
         ]  # fmt: skip
         assert await migrate(c) == []
     finally:

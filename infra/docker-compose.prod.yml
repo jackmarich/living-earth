@@ -99,6 +99,24 @@ services:
       redis: {condition: service_healthy}
     mem_limit: 256m
 
+  analytics:
+    <<: *python
+    command: ["python", "-m", "analytics"]
+    environment:
+      <<: *pyenv
+      HEARTBEAT_FILE: /tmp/heartbeat
+    healthcheck:
+      test: ["CMD", "python", "-m", "shared.heartbeat"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      redis: {condition: service_healthy}
+      db: {condition: service_healthy}
+      writer: {condition: service_healthy}
+    mem_limit: 192m
+
   api:
     <<: *python
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws", "websockets", "--workers", "1"]

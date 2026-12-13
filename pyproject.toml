@@ -12,7 +12,7 @@ dependencies = ["redis>=5", "httpx", "asyncpg", "fastapi", "uvicorn[standard]", 
 dev = ["httpx2", "pytest", "pytest-asyncio", "fakeredis", "respx", "ruff"]
 
 [tool.setuptools]
-packages = ["shared", "collectors", "writer", "api"]
+packages = ["shared", "collectors", "writer", "api", "analytics"]
 
 [tool.setuptools.package-data]
 api = ["regions.geojson"]
