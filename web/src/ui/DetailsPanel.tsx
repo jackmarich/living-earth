@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { LiveRow } from '../live/protocol'
 import { altitudeColor, depthColor } from '../layers/colors'
 import { DASH, fmtAgo, fmtFeet, fmtHeading, fmtKnots } from './format'
+import { icaoCountry } from './icaoCountry'
 
 export type Selection = { kind: 'aircraft' | 'earthquake'; id: string }
 
@@ -106,6 +107,7 @@ function AircraftBody({
       </div>
       <dl className="kvs">
         <Row k="ICAO 24-bit" v={id.toUpperCase()} />
+        <Row k="Registered in" v={icaoCountry(id) ?? DASH} />
         <Row k="Altitude" v={fmtFeet(alt, ground)} />
         <Row k="Ground speed" v={fmtKnots(num(src?.speed_ms))} />
         <Row k="Track" v={fmtHeading(num(src?.heading_deg))} />
