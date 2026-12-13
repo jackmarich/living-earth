@@ -9,12 +9,26 @@ export interface FeedStatus {
   errors_24h: { upstream: number; internal: number } | null
 }
 
+export interface FlightCoverage {
+  tiles: number | null
+  fetched_last_10min: number | null
+  median_age_s: number | null
+  /** Requests/s needed to refresh every tile on its due interval. */
+  demand_rps: number | null
+  /** Target steady-state request rate. */
+  budget_rps: number | null
+  /** Median overdue factor of recent picks: <= 1 on time, 2 = intervals twice as long as planned. */
+  stretch: number | null
+}
+
+/** Counters are null when Redis is unreachable. */
 export interface Status {
   uptime_s: number
-  events_total: number
-  events_total_by_source: Record<string, number>
+  events_total: number | null
+  events_today: number | null
+  events_total_by_source: Record<string, number | null>
   db_size_bytes: number | null
-  flight_coverage: { tiles: number | null; fetched_last_10min: number | null; median_age_s: number | null }
+  flight_coverage: FlightCoverage
   feeds: FeedStatus[]
 }
 
@@ -68,4 +82,19 @@ export function apiHealthTile(p: Poll<Health>): Tile {
     ? p.data.failed
     : Object.entries(p.data.checks ?? {}).filter(([, ok]) => !ok).map(([k]) => k)
   return { value: 'Degraded', tone: 'bad', sub: failed.length ? `failing: ${failed.join(', ')}` : 'failing: unknown' }
+}
+
+/** Intervals stretched past this are worth flagging (a little overshoot is normal). */
+export const STRETCH_WARN = 1.25
+
+/** The adsb.fi scheduler's load: demand vs budget, and whether tiles run late. */
+export function schedulerLoad(cov: FlightCoverage | undefined): { tone: 'ok' | 'amber' | null; value: string; sub: string } {
+  const demand = cov?.demand_rps
+  const budget = cov?.budget_rps
+  if (demand == null || budget == null) return { tone: null, value: '\u2014', sub: 'no scheduler data yet' }
+  const value = `${demand.toFixed(2)} / ${budget.toFixed(2)} req/s`
+  const stretch = cov?.stretch
+  const late = stretch != null && stretch > STRETCH_WARN
+  const sub = late ? `intervals stretched ${stretch.toFixed(1)}×` : demand > budget ? 'demand over budget' : 'intervals on schedule'
+  return { tone: late || demand > budget ? 'amber' : 'ok', value, sub }
 }

@@ -3,7 +3,7 @@ import { Attribution } from '../ui/Attribution'
 import { Header } from '../ui/Header'
 import { DASH, fmtAgo, fmtBytes, fmtCount, fmtDuration } from '../ui/format'
 import { usePoll } from '../ui/usePoll'
-import { FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, feedHealth, fmtLag, type Health, type Status } from './statusModel'
+import { FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, feedHealth, fmtLag, schedulerLoad, type Health, type Status } from './statusModel'
 
 function useNow(everyMs: number) {
   const [now, setNow] = useState(() => Date.now())
@@ -20,6 +20,7 @@ export function StatusPage() {
   const apiTile = apiHealthTile(health)
   const now = useNow(1000)
   const cov = data?.flight_coverage
+  const load = schedulerLoad(cov)
   const covPct = cov?.tiles && cov.fetched_last_10min != null ? Math.min(1, cov.fetched_last_10min / cov.tiles) : null
 
   return (
@@ -38,6 +39,7 @@ export function StatusPage() {
         <section className="tiles">
           <Tile k="API" v={apiTile.value} tone={apiTile.tone} sub={apiTile.sub} />
           <Tile k="Uptime" v={fmtDuration(data?.uptime_s)} sub="API process" />
+          <Tile k="Events today" v={fmtCount(data?.events_today)} sub="since 00:00 UTC" />
           <Tile k="Events ingested" v={fmtCount(data?.events_total)} sub="all time" />
           <Tile k="Database" v={fmtBytes(data?.db_size_bytes)} sub="TimescaleDB + PostGIS" />
         </section>
@@ -125,13 +127,18 @@ export function StatusPage() {
               <div className="mono big">{fmtDuration(cov?.median_age_s)}</div>
               <div className="dim small">median tile age</div>
             </div>
+            <div>
+              <div className={`mono big ${load.tone === 'amber' ? 'amber' : ''}`}>{load.value}</div>
+              <div className="dim small">scheduler demand / budget · {load.sub}</div>
+            </div>
           </div>
           <div className="meter" aria-hidden="true">
             <i style={{ width: `${(covPct ?? 0) * 100}%` }} />
           </div>
           <p className="dim small note">
             adsb.fi has no world endpoint, so the world is covered by overlapping 250 NM circles, polled at most once
-            per 1.1 s, most overdue first.
+            per 1.1 s, most overdue first. Busy tiles are due every 2.5 min, sparse ones every 7.5 min, empty ones
+            hourly; when demand exceeds the budget every interval stretches by the same factor.
           </p>
         </section>
       </main>

@@ -591,7 +591,7 @@ a {
 }
 .tiles {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 14px;
 }
 .tile {
@@ -665,7 +665,8 @@ a {
 }
 .coverage {
   display: flex;
-  gap: 48px;
+  flex-wrap: wrap;
+  gap: 16px 48px;
   margin-top: 12px;
 }
 .coverage > div {
