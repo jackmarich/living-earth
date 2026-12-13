@@ -28,14 +28,17 @@ SELECT entity_id,
        max(lon) FILTER (WHERE rn = 1) AS lon,
        max(lat) FILTER (WHERE rn = 1) AS lat
 FROM last2 WHERE rn <= 2 GROUP BY entity_id
-HAVING count(*) = 2 AND bool_and(sq = ANY($2))
+HAVING count(*) = 2 AND count(*) FILTER (WHERE sq = ANY($2)) = 2
 """
 
 
-def emergency_hit(row: Any) -> Hit:
+def emergency_hit(row: Any) -> Hit | None:
+    """None when the newest code is missing or not an emergency code."""
     icao = row["entity_id"]
     code = row["squawk"]
-    meaning = EMERGENCY_CODES[code]
+    meaning = EMERGENCY_CODES.get(code)
+    if meaning is None:
+        return None
     callsign = (row["callsign"] or "").strip() or None
     return Hit(
         subject=icao,
@@ -56,7 +59,8 @@ def emergency_hit(row: Any) -> Hit:
 
 async def detect_emergency(conn: Any, now: datetime) -> list[Hit]:
     rows = await conn.fetch(SQL, now, list(EMERGENCY_CODES))
-    return [emergency_hit(r) for r in rows]
+    hits = (emergency_hit(r) for r in rows)
+    return [h for h in hits if h is not None]
 
 
 EMERGENCY = Detector("emergency", EMERGENCY_INTERVAL_S, detect_emergency)

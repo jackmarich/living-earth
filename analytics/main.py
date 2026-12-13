@@ -60,8 +60,10 @@ async def run_detector(
     while not stop.is_set():
         started = clock()
         ok, n, error = True, 0, ""
+        work_started = started
         try:
             async with lock, pool.acquire() as conn, conn.transaction():
+                work_started = clock()  # not counting the wait for the lock
                 await conn.execute(
                     f"SET LOCAL statement_timeout = '{int(STATEMENT_TIMEOUT_S[det.type])}s'"
                 )
@@ -81,7 +83,7 @@ async def run_detector(
             now=utcnow(),
             interval_s=det.interval_s,
             n=n,
-            duration_ms=int(elapsed * 1000),
+            duration_ms=int((clock() - work_started) * 1000),
             error=error,
         )
         if stop.is_set():

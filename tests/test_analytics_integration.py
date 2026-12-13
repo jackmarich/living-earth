@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -117,6 +118,12 @@ async def test_emergency_quiet_cases(conn):
         # no squawk at all
         plane("d4", ago(300), 4.0, 50.0, 9000.0),
         plane("d4", ago(120), 4.0, 50.0, 9000.0),
+        # older 7700, newest has no squawk
+        plane("e5", ago(300), 5.0, 50.0, 9000.0, "7700"),
+        plane("e5", ago(120), 5.0, 50.0, 9000.0),
+        # older has no squawk, newest 7700
+        plane("f6", ago(300), 6.0, 50.0, 9000.0),
+        plane("f6", ago(120), 6.0, 50.0, 9000.0, "7700"),
     ])  # fmt: skip
     assert await detect_emergency(conn, NOW) == []
 
@@ -193,7 +200,7 @@ async def test_statement_timeout_set(db_url):
         return [hit(timeout=await conn.fetchval("SHOW statement_timeout"))]
 
     pool = await asyncpg.create_pool(db_url, min_size=0, max_size=1)
-    stop = am.asyncio.Event()
+    stop = asyncio.Event()
 
     class Redis:
         async def hset(self, *a, **k):
@@ -204,7 +211,7 @@ async def test_statement_timeout_set(db_url):
 
     try:
         await am.run_detector(
-            Detector("emergency", 60.0, detect), pool, Redis(), am.asyncio.Lock(), stop,
+            Detector("emergency", 60.0, detect), pool, Redis(), asyncio.Lock(), stop,
             sleep=sleep, utcnow=lambda: NOW,
         )  # fmt: skip
         async with pool.acquire() as c:

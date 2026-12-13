@@ -40,3 +40,8 @@ def test_no_callsign_uses_icao(callsign):
     hit = emergency_hit(row(callsign=callsign))
     assert hit.label == "4ca1d2: squawk 7700, General emergency"
     assert hit.details["callsign"] is None
+
+
+@pytest.mark.parametrize("code", [None, "1200"])
+def test_unknown_code_is_skipped(code):
+    assert emergency_hit(row(code)) is None
