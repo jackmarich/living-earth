@@ -3,12 +3,21 @@
 # Only caddy publishes ports; db and redis are reachable on the compose network only.
 name: living-earth
 
+# Rotate container logs (the default json-file driver never does): at most
+# 3 x 10 MB per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-python: &python
   build:
     context: ..
     dockerfile: infra/python.Dockerfile
   image: living-earth-python
   restart: unless-stopped
+  logging: *logging
   environment: &pyenv
     REDIS_URL: redis://redis:6379/0
     DATABASE_URL: postgresql://living:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/living
@@ -17,6 +26,7 @@ services:
   redis:
     image: redis:7
     restart: unless-stopped
+    logging: *logging
     # noeviction: when full, writes error out loudly instead of Redis silently
     # dropping stream entries. Streams are already bounded by MAXLEN ~200k.
     command:
@@ -39,6 +49,7 @@ services:
   db:
     image: timescale/timescaledb-ha:pg16
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: living
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -108,6 +119,7 @@ services:
       dockerfile: web/Dockerfile
     image: living-earth-caddy
     restart: unless-stopped
+    logging: *logging
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
       HTTP_PORT: ${HTTP_PORT:-80}
