@@ -117,3 +117,10 @@ async def test_stop_interrupts_wait(redis):
 def test_fetch_record_roundtrip():
     r = FetchRecord("usgs", datetime(2026, 1, 1, tzinfo=UTC), False, "upstream", "d", 0, 12, None)
     assert FetchRecord.from_fields({k.encode(): v.encode() for k, v in r.to_fields().items()}) == r
+
+
+async def test_backoff_survives_very_long_outage(redis):
+    sleeps = await run(redis, [UpstreamError("x")] * 1101)
+    assert len(sleeps) == 1100
+    assert sleeps[:4] == [120, 240, 480, 600]
+    assert set(sleeps[3:]) == {600}

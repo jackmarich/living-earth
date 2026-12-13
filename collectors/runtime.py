@@ -87,7 +87,7 @@ async def run_polling(
             delay = interval()
         else:
             failures += 1
-            delay = min(interval() * 2**failures, MAX_BACKOFF_S)
+            delay = min(interval() * 2 ** min(failures, 16), MAX_BACKOFF_S)
         if stop.is_set():
             break
         await _sleep_or_stop(sleep, delay, stop)
