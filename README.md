@@ -55,6 +55,7 @@ flowchart LR
 - **De-duplicated fire ingest.** FIRMS re-serves the same 24 h file on every poll. Detections are keyed and checked against Redis so the stream and the database do not grow 96 times a day, and the live layer aggregates them to 0.1 degree cells that expire 24 h after their newest detection.
 - **Empty is healthy.** GDACS answers HTTP 204 when no cyclone is active. That is recorded as a successful poll with zero events, not an error.
 - **Replay without mixing.** Replay is time-sliced REST queries against a partial index on positions, driven by a browser-side clock that feeds the same per-kind stores as the live socket.
+  One accepted approximation: storm markers replay from stored positions, but storm tracks and forecast cones come from the live `/api/storms/active` (today's advisory), so a storm that has since ended shows no track.
 - **An honest status page.** Every poll is recorded in a `fetches` table as ok, `upstream` (the source failed) or `internal` (we failed). The status page shows both, and `scripts/gap_report.py` lists every gap over 10 minutes and labels it the same way. Upstream outages are not counted against us.
 
 ## Numbers

@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KindStore } from '../live/KindStore'
 import type { LiveChange } from '../live/LiveClient'
 import { FIELDS, KINDS, type Kind, type WireRow } from '../live/protocol'
-import { ReplayController, SLICE_S, type ReplayDeps } from './ReplayController'
+import { RETRY_MS, ReplayController, SLICE_S, type ReplayDeps } from './ReplayController'
+
+/** What a seek asks for with every layer on. */
+const ALL = `kinds=${KINDS.join(',')}`
 
 /** Wall clock at the start of every test: an exact multiple of 900 s. */
 const NOW = 1_800_000_000
@@ -139,7 +142,7 @@ describe('seek', () => {
     make().start(T)
     await advance(0)
 
-    expect(api.urls[0]).toBe(`/api/replay/state?at=${T}`)
+    expect(api.urls[0]).toBe(`/api/replay/state?at=${T}&${ALL}`)
     expect(st.aircraft.has('live-only')).toBe(false)
     expect(st.aircraft.liveIds()).toEqual(['a1'])
     expect(lonOf(st.aircraft, 'a1')).toBe(1) // the fix at T - 60, not the later one
@@ -149,6 +152,42 @@ describe('seek', () => {
     expect(rc.nowSec()).toBe(T)
     const snap = emitted.flat().filter((c) => c.snapshot && c.upserted.length)
     expect(snap.map((c) => c.kind).sort()).toEqual(['aircraft', 'earthquake', 'fire', 'vessel'])
+  })
+
+  it('asks /state only for the kinds that are on', async () => {
+    make({ kinds: ['storm', 'aircraft'] }).start(NOW - 6 * H)
+    await advance(0)
+    expect(api.urls[0]).toBe(`/api/replay/state?at=${NOW - 6 * H}&kinds=aircraft,storm`)
+  })
+
+  it('with every kind off, seeks without asking the server', async () => {
+    make({ kinds: [] }).start(NOW - 6 * H)
+    await advance(0)
+    expect(api.urls).toEqual([])
+    expect(rc.view.loading).toBe(false)
+  })
+
+  it('retries a seek answered 503 (replay busy) after RETRY_MS', async () => {
+    let status = 503
+    const urls: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url)
+      return new Response(JSON.stringify({ at: 0, layers: {} }), { status, headers: { 'retry-after': '2' } })
+    })
+    try {
+      make({ fetchJson: undefined }).start(NOW - 6 * H)
+      await advance(0)
+      expect(rc.view.error).toBe('HTTP 503')
+      expect(urls).toHaveLength(1)
+      status = 200
+      await advance(RETRY_MS - 500)
+      expect(urls).toHaveLength(1) // not before RETRY_MS
+      await advance(1000)
+      expect(urls[1]).toBe(urls[0])
+      expect(rc.view.error).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('clamps a seek to the replay window, slightly inside 24 h', async () => {
@@ -276,7 +315,7 @@ describe('prefetch', () => {
     expect(rc.nowSec()).toBe(T) // paused: all of that came before the clock moved
     // Slice refreshes ask only for what they use; the seek asked for everything.
     const states = api.urls.filter((u) => u.includes('/state'))
-    expect(states[0]).toBe(`/api/replay/state?at=${T}`)
+    expect(states[0]).toBe(`/api/replay/state?at=${T}&${ALL}`)
     expect(states.slice(1)).toEqual([
       `/api/replay/state?at=${B}&kinds=earthquake,fire`,
       `/api/replay/state?at=${B + SLICE_S}&kinds=earthquake,fire`,
@@ -390,8 +429,8 @@ describe('stale generations', () => {
     api.hold = false
     api.release()
     await advance(0)
-    const states = api.urls.filter((u) => u.startsWith('/api/replay/state?at=') && !u.includes('kinds='))
-    expect(states).toEqual([`/api/replay/state?at=${T}`, `/api/replay/state?at=${T + 8 * 600}`])
+    const states = api.urls.filter((u) => u.startsWith('/api/replay/state?at=') && u.endsWith(ALL))
+    expect(states).toEqual([`/api/replay/state?at=${T}&${ALL}`, `/api/replay/state?at=${T + 8 * 600}&${ALL}`])
     expect(rc.nowSec()).toBe(T + 8 * 600)
   })
 
@@ -414,7 +453,7 @@ describe('stale generations', () => {
     await advance(1000)
     const after = api.urls.slice(sent)
     expect(after.some((u) => u.includes(`from=${T + 2 * H}`) || u.includes(`at=${T + 2 * H + SLICE_S}`))).toBe(false)
-    expect(after[0]).toBe(`/api/replay/state?at=${T + 4 * H}`)
+    expect(after[0]).toBe(`/api/replay/state?at=${T + 4 * H}&${ALL}`)
   })
 
   it('aborts the request in flight when its generation ends', async () => {

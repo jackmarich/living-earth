@@ -94,10 +94,13 @@ plus `docker compose ... up -d --build`.
 
 ## 4. Backups
 
-`infra/backup.sh` writes `living-<ts>.dump` (earthquakes, `pg_dump -Fc`) and
-`fetches-<ts>.csv.gz` into `~/living-earth/backups/`, keeping 14 days.
-(`fetches` is a hypertable, so it is exported as CSV; a plain `pg_dump --table`
-would silently save zero rows.) Cron, as the deploy user (`crontab -e`):
+`infra/backup.sh` writes `living-<ts>.dump` (the `earthquakes` and `storms`
+tables, `pg_dump -Fc`) and `fetches-<ts>.csv.gz` into `~/living-earth/backups/`,
+keeping 14 days. (`fetches` is a hypertable, so it is exported as CSV; a plain
+`pg_dump --table` would silently save zero rows.) Not backed up: `positions`
+(aircraft, ship and storm fixes, a 7-day rolling window) and `fire_detections`
+(30 days); both refill from the live feeds. `storms` is small but is the only
+permanent record of past storms. Cron, as the deploy user (`crontab -e`):
 
 ```
 17 3 * * * /home/<user>/living-earth/infra/backup.sh >> /home/<user>/living-earth/backups/backup.log 2>&1
@@ -111,7 +114,7 @@ c() { docker compose --env-file .env -f infra/docker-compose.prod.yml exec -T db
 c psql -U living -d living -qc "CREATE DATABASE scratch_restore"
 c psql -U living -d scratch_restore -qc "CREATE EXTENSION postgis"
 c pg_restore -U living -d scratch_restore --no-owner < backups/living-<ts>.dump
-c psql -U living -d scratch_restore -Atc "select count(*) from earthquakes"
+c psql -U living -d scratch_restore -Atc "select (select count(*) from earthquakes), (select count(*) from storms)"
 c psql -U living -d living -qc "DROP DATABASE scratch_restore"
 ```
 
@@ -144,8 +147,8 @@ Create two HTTP(s) monitors, 5 min interval, email alert to you:
 ## v2 notes
 
 - Ships, fires and storms need no keys. The only egress is HTTPS to `ais.openwaters.io`, `firms.modaps.eosdis.nasa.gov` and `www.gdacs.org`; the browser also calls `ais.openwaters.io` directly for ship details, which `infra/Caddyfile` allows in `connect-src`.
-- Migrations `002_fires`, `003_storms` and `004_replay` run automatically when the writer starts. The first deploy of v2 builds the partial replay index on `positions`.
-- Fire detections are kept 30 days (compressed after 2); positions stay a 7-day window. Neither is in `infra/backup.sh`, which saves only earthquakes and `fetches`.
+- Migrations `002_fires`, `003_storms` and `004_replay` run automatically when the writer starts. The first deploy of v2 builds the partial replay index on `positions` (`004_replay`), which scans every uncompressed position row (tens of millions on a full 7-day window) and can take several minutes on 2 vCPUs. The writer keeps its heartbeat going while migrations run, so its healthcheck passes and `up -d` does not fail; the API starts and serves meanwhile (the build blocks writes to `positions`, not reads). Ingest pauses until the index is done: events queue in the Redis streams and the writer catches up, but a stream past its length cap (`shared/streams.py`) drops its oldest entries, so a long build can leave a short gap in aircraft history. Watch it with `docker compose ... logs -f writer` ("applied migrations", then "writer started").
+- Fire detections are kept 30 days (compressed after 2); positions stay a 7-day window. Neither is in `infra/backup.sh`, which saves `earthquakes`, `storms` and `fetches` (see Backups).
 - Redis is 512 MB with `noeviction` and per-kind stream length caps (`shared/streams.py`), so a stalled writer makes the collectors fail loudly instead of Redis evicting data.
 - Check after deploy: `curl -s https://<your-domain>/api/status` lists five feeds, and the WebSocket snapshot carries `aircraft`, `earthquake`, `vessel`, `fire` and `storm` layers.
 

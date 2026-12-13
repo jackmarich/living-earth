@@ -27,7 +27,9 @@ class UpstreamError(Exception):
     """The source's fault: HTTP >= 500, 429, timeout, connection error, bad body."""
 
 
-async def _sleep_or_stop(sleep: Callable[[float], Awaitable[Any]], seconds: float, stop: asyncio.Event) -> None:
+async def _sleep_or_stop(
+    sleep: Callable[[float], Awaitable[Any]], seconds: float, stop: asyncio.Event
+) -> None:
     """Sleep, but return early when `stop` is set."""
     tasks = [asyncio.ensure_future(sleep(seconds)), asyncio.ensure_future(stop.wait())]
     try:
@@ -85,7 +87,12 @@ async def run_polling(
                 if ok
                 else {"last_error_at": now.isoformat(), "last_error": detail}
             )
-            await redis.xadd(FETCH_STREAM, record.to_fields(), maxlen=FETCH_STREAM_MAXLEN, approximate=True)
+            await redis.xadd(
+                FETCH_STREAM,
+                record.to_fields(),
+                maxlen=FETCH_STREAM_MAXLEN,
+                approximate=True,
+            )
             await redis.hset(health_key, mapping=health)
         except Exception:
             log.exception("%s could not record fetch result", source)

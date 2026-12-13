@@ -15,7 +15,7 @@ import asyncpg
 from redis.exceptions import ResponseError
 
 from shared.events import Event
-from shared.heartbeat import beat
+from shared.heartbeat import beat, heartbeat_loop
 from shared.redis_client import connect
 from shared.streams import FETCH_STREAM, FetchRecord, stream_key
 from writer.migrate import migrate
@@ -226,6 +226,28 @@ class Writer:
                     pass
 
 
+# Beat this often while migrations run (the healthcheck allows 60 s of silence).
+MIGRATE_BEAT_S = 10.0
+
+
+async def migrate_with_heartbeat(
+    pool: Any, beat_s: float = MIGRATE_BEAT_S
+) -> list[str]:
+    """Run the migrations while beating the heartbeat. A migration can take
+    minutes (004 builds an index over every uncompressed position); without
+    beats the container healthcheck would mark the writer unhealthy and fail
+    `docker compose up -d` (the API waits for a healthy writer). The beats stop
+    with the migrations: from then on only stream progress counts."""
+    stop = asyncio.Event()
+    beats = asyncio.create_task(heartbeat_loop(stop, interval_s=beat_s))
+    try:
+        async with pool.acquire() as conn:
+            return await migrate(conn)
+    finally:
+        stop.set()
+        await beats
+
+
 async def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -240,8 +262,7 @@ async def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     try:
-        async with pool.acquire() as conn:
-            applied = await migrate(conn)
+        applied = await migrate_with_heartbeat(pool)
         if applied:
             log.info("applied migrations: %s", applied)
         log.info("writer started")

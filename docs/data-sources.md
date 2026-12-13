@@ -98,7 +98,7 @@ and stores positions for 7 days.
 - Auth: none.
 - Limits: none stated. GDACS updates about every 6 hours; the collector polls every 15 minutes. A bare HTTP client user agent times out, so the collector sends a browser-like one: `Mozilla/5.0 (compatible; living-earth/2; +https://earth.jackmarich.com)`.
 - Terms: we did not find or read a license page; the data is shown with attribution "Storm data: GDACS" linking https://www.gdacs.org, for a free non-commercial site.
-- How we use it: a storm is removed from the live view at once when it is no longer current, otherwise 6 hours after its last GDACS update. A 204 is a successful empty poll.
+- How we use it: a storm ends (is removed from the live view at once) after 2 successful polls in a row without it, whether it is no longer current or the list is empty (one missing list is treated as a glitch). Otherwise it stays until 9 hours after its last GDACS update (`STORM_TTL_S`; GDACS revises about every 6 hours, sometimes late). A 204 is a successful empty poll.
 - Why chosen: global. NHC covers only the Atlantic and eastern Pacific.
 
 ## Flight feeds considered after OpenSky was rejected

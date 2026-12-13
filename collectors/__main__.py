@@ -53,7 +53,15 @@ async def run(names: list[str]) -> None:
             tasks = []
             for name in names:
                 source, fetch, interval = REGISTRY[name](client, redis)
-                tasks.append(run_polling(source=source, fetch=fetch, interval=interval, redis=redis, stop=stop))
+                tasks.append(
+                    run_polling(
+                        source=source,
+                        fetch=fetch,
+                        interval=interval,
+                        redis=redis,
+                        stop=stop,
+                    )
+                )
             # Heartbeat tracks our own process only; upstream failures are
             # handled inside run_polling and must not make the container unhealthy.
             tasks.append(heartbeat_loop(stop))
@@ -63,13 +71,21 @@ async def run(names: list[str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    names = list(dict.fromkeys(sys.argv[1:] if argv is None else argv))  # repeats would double the request rate
+    names = list(
+        dict.fromkeys(sys.argv[1:] if argv is None else argv)
+    )  # repeats would double the request rate
     unknown = [n for n in names if n not in REGISTRY]
     if not names or unknown:
-        what = f"unknown collector(s): {', '.join(unknown)}" if unknown else "no collector named"
+        what = (
+            f"unknown collector(s): {', '.join(unknown)}"
+            if unknown
+            else "no collector named"
+        )
         print(f"{what}; available: {', '.join(sorted(REGISTRY))}", file=sys.stderr)
         return 2
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
     asyncio.run(run(names))
     return 0
 

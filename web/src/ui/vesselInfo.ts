@@ -56,16 +56,24 @@ export function parseVesselInfo(body: unknown): VesselInfo | null {
 
 const cache = new Map<string, Promise<VesselInfo | null>>()
 
-/** Look up a ship by MMSI; null when unknown (404) or unreachable. */
+/**
+ * Look up a ship by MMSI; null when unknown (404) or unreachable. Only answers
+ * and 404s are remembered: a network failure or any other status (429, 5xx)
+ * leaves no cache entry, so the next click asks again.
+ */
 export function fetchVesselInfo(mmsi: string): Promise<VesselInfo | null> {
   const hit = cache.get(mmsi)
   if (hit) return hit
-  const p = fetch(API + encodeURIComponent(mmsi))
-    .then(async (res) => (res.ok ? parseVesselInfo(await res.json()) : null))
-    .catch(() => {
-      cache.delete(mmsi) // network failure: allow a retry on the next click
-      return null
+  const forget = () => {
+    if (cache.get(mmsi) === p) cache.delete(mmsi)
+    return null
+  }
+  const p: Promise<VesselInfo | null> = fetch(API + encodeURIComponent(mmsi))
+    .then(async (res) => {
+      if (res.ok) return parseVesselInfo(await res.json())
+      return res.status === 404 ? null : forget()
     })
+    .catch(forget)
   cache.set(mmsi, p)
   return p
 }

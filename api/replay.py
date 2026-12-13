@@ -15,7 +15,8 @@ import asyncio
 import json
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
@@ -45,13 +46,19 @@ MOVERS = ("aircraft", "vessel", "storm")
 _TTL = {"aircraft": AIRCRAFT_TTL_S, "vessel": VESSEL_TTL_S, "storm": STORM_TTL_S}
 
 # One replay request queries and builds at a time (a full aircraft slice adds
-# ~80 MB to the process at its peak, measured); the others wait their turn.
+# ~80 MB to the process at its peak, measured); the others wait their turn,
+# but at most SLOT_WAIT_S and at most MAX_WAITERS of them: past either limit the
+# request gets 503 + Retry-After, and the browser retries.
 REPLAY_CONCURRENCY = 1
+SLOT_WAIT_S = 5.0
+MAX_WAITERS = 8
+RETRY_AFTER_S = 2
 
 
 def reset_slots(app: Any) -> None:
     """A fresh replay semaphore, made at app startup inside the serving loop."""
     app.state.replay_slots = asyncio.Semaphore(REPLAY_CONCURRENCY)
+    app.state.replay_waiters = 0
 
 
 def _slots(request: Request) -> asyncio.Semaphore:
@@ -59,6 +66,34 @@ def _slots(request: Request) -> asyncio.Semaphore:
     if getattr(state, "replay_slots", None) is None:  # served without a lifespan
         reset_slots(request.app)
     return state.replay_slots
+
+
+def _busy() -> HTTPException:
+    return HTTPException(
+        503, "replay is busy", headers={"Retry-After": str(RETRY_AFTER_S)}
+    )
+
+
+@asynccontextmanager
+async def _slot(request: Request) -> AsyncIterator[None]:
+    """Hold one replay slot; 503 if MAX_WAITERS already wait or the wait passes
+    SLOT_WAIT_S."""
+    slots = _slots(request)
+    state = request.app.state
+    if slots.locked() and state.replay_waiters >= MAX_WAITERS:
+        raise _busy()
+    state.replay_waiters += 1
+    try:
+        async with asyncio.timeout(SLOT_WAIT_S):
+            await slots.acquire()
+    except TimeoutError:
+        raise _busy() from None
+    finally:
+        state.replay_waiters -= 1
+    try:
+        yield
+    finally:
+        slots.release()
 
 
 # Only the attrs each row builder reads (api/live_state.py), not the whole document.
@@ -223,7 +258,7 @@ async def positions(
     if not 0 <= to - frm <= SLICE_MAX_S:
         raise HTTPException(400, "need from <= to <= from + 900")
     _check_recent("from", frm)
-    async with _slots(request):
+    async with _slot(request):
         try:
             recs = await request.app.state.db.fetch(
                 _SLICE_SQL[kind], _dt(frm), _dt(to), timeout=REPLAY_TIMEOUT_S
@@ -250,7 +285,7 @@ async def state(request: Request, at: float, kinds: str | None = None) -> Respon
         return end - timedelta(seconds=ttl_s)
 
     db = request.app.state.db
-    async with _slots(request):
+    async with _slot(request):
         try:
             async with asyncio.timeout(STATE_TIMEOUT_S):  # one deadline for all
                 movers = {

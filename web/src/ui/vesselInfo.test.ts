@@ -83,6 +83,16 @@ describe('fetchVesselInfo', () => {
     expect(f).toHaveBeenCalledTimes(1)
   })
 
+  it.each([503, 429])('returns null on %i and retries on the next call', async (status) => {
+    const mmsi = `33333333${status % 10}`
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('busy', { status })))
+    expect(await fetchVesselInfo(mmsi)).toBeNull()
+    const f = vi.fn(async () => new Response(JSON.stringify(detail), { status: 200 }))
+    vi.stubGlobal('fetch', f)
+    expect((await fetchVesselInfo(mmsi))?.callsign).toBe('LALJ8')
+    expect(f).toHaveBeenCalledTimes(1)
+  })
+
   it('returns null on a network error and retries on the next call', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline') }))
     expect(await fetchVesselInfo('222222222')).toBeNull()

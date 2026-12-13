@@ -6,8 +6,8 @@ import { KINDS, type Kind, type WireRow } from '../live/protocol'
  * Browser side of the 24-hour replay (`api/replay.py`).
  *
  * Feeds the same `KindStore`s as the live socket, on a replay clock:
- *   - `seek(at)` clears every store, loads `/api/replay/state?at=` and applies
- *     it as a snapshot (no glide).
+ *   - `seek(at)` clears every store, loads `/api/replay/state?at=&kinds=` (the
+ *     kinds that are on) and applies it as a snapshot (no glide).
  *   - While running, it fetches `/api/replay/positions` 15-minute slices of the
  *     moving kinds plus `/api/replay/state` at each slice end (for earthquakes
  *     and fire cells), one request at a time, keeping about one slice ahead of
@@ -21,6 +21,8 @@ import { KINDS, type Kind, type WireRow } from '../live/protocol'
  *   - The clock never runs past the loaded data (it waits: `buffering`), and
  *     when it reaches "now" the controller clears the stores and calls `onEnd`
  *     so the caller can hand back to live.
+ *   - A failed request (any non-OK status, e.g. 503 when the server's replay
+ *     queue is full) is retried after RETRY_MS.
  */
 
 export const REPLAY_WINDOW_S = 24 * 3600
@@ -273,9 +275,13 @@ export class ReplayController {
     this.resetBuffers()
     this.clear()
     this.setView({ loading: true, buffering: false })
+    // Only the layers that are on (none on: nothing to ask the server for).
+    const kinds = KINDS.filter((k) => this.kinds.has(k))
     let body: StateBody
     try {
-      body = (await this.request(`/api/replay/state?at=${at}`, gen)) as StateBody
+      body = kinds.length
+        ? ((await this.request(`/api/replay/state?at=${at}&kinds=${kinds.join(',')}`, gen)) as StateBody)
+        : { at, layers: {} }
     } catch (e) {
       if (gen !== this.gen) return
       this.failedSeek = at

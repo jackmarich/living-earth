@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Nightly backup of the tables worth keeping (earthquakes, fetches). Positions are
-# a 7-day rolling window and are not backed up. Keeps 14 days of dumps.
+# Nightly backup of the tables worth keeping (earthquakes, storms, fetches).
+# Positions (a 7-day rolling window) and fire_detections (30 days) are not
+# backed up. Keeps 14 days of dumps.
 #
 # Env overrides: BACKUP_DIR (default <repo>/backups), RETENTION_DAYS (14),
 # COMPOSE_PROJECT (default living-earth).
@@ -18,11 +19,12 @@ out="$BACKUP_DIR/living-$stamp.dump"
 
 # fetches is a TimescaleDB hypertable: `pg_dump --table=fetches` would dump only
 # the empty parent, silently losing every row (chunks live elsewhere). So:
-#   earthquakes -> custom-format pg_dump (schema + data, pg_restore)
+#   earthquakes, storms -> custom-format pg_dump (plain tables: schema + data,
+#                          pg_restore); storms is the only record of past storms
 #   fetches     -> gzipped CSV via COPY (reload with \copy into the migrated table)
 # Each is written to a temp name first so a failed run leaves no truncated file.
 "${COMPOSE[@]}" exec -T db pg_dump -U living -d living -Fc \
-  --table=earthquakes > "$out.partial"
+  --table=earthquakes --table=storms > "$out.partial"
 mv "$out.partial" "$out"
 
 fout="$BACKUP_DIR/fetches-$stamp.csv.gz"

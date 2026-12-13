@@ -23,7 +23,10 @@ from api.live_state import FIELDS, LiveState
 log = logging.getLogger("api.ws")
 
 SEND_TIMEOUT_S = 5.0  # deltas and pings
-# A snapshot is ~280 KB compressed at 12k aircraft: give slow links time.
+# The default (all layers) snapshot, measured 2026-12-13 on the dev stack: 35k
+# vessels 2.8 MB raw / ~830 KB deflated, 18.6k fire cells 1.1 MB / ~260 KB,
+# plus ~280 KB deflated for 12k aircraft (v1): ~5 MB raw, ~1.4 MB on the wire
+# with permessage-deflate. 30 s covers a link down to ~0.4 Mbit/s.
 SNAPSHOT_SEND_TIMEOUT_S = 30.0
 QUEUE_SIZE = 16
 PING_INTERVAL_S = 15.0

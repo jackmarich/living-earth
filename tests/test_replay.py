@@ -143,3 +143,73 @@ def test_each_startup_makes_a_fresh_semaphore():
         first = app.state.replay_slots
     with TestClient(app):
         assert app.state.replay_slots is not first
+
+
+class GateDb:
+    """Every query waits until `open` is set."""
+
+    def __init__(self) -> None:
+        self.open = asyncio.Event()
+        self.calls = 0
+
+    async def fetch(self, sql: str, *args: Any, **kw: Any) -> list[Any]:
+        self.calls += 1
+        await self.open.wait()
+        return []
+
+
+def _gated_client() -> tuple[httpx.AsyncClient, GateDb]:
+    app = create_app(tail=False, seed=False, redis_url="redis://localhost:6379/15")
+    app.state.db = db = GateDb()
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url="http://t"), db
+
+
+def _vessels(c: httpx.AsyncClient, now: float):
+    return c.get(
+        "/api/replay/positions", params={"kind": "vessel", "from": now - 60, "to": now}
+    )
+
+
+async def test_slot_wait_times_out_with_503_and_retry_after(monkeypatch):
+    monkeypatch.setattr(replay, "SLOT_WAIT_S", 0.2)
+    c, db = _gated_client()
+    async with c:
+        now = time.time()
+        holder = asyncio.create_task(_vessels(c, now))
+        await asyncio.sleep(0.05)  # the holder has the slot, its query is stuck
+        t0 = time.monotonic()
+        res = await c.get("/api/replay/state", params={"at": now})
+        waited = time.monotonic() - t0
+        assert res.status_code == 503
+        assert res.headers["retry-after"] == "2"
+        assert 0.15 <= waited < 2
+        db.open.set()
+        assert (await holder).status_code == 200
+        # The slot and the waiter count are free again.
+        assert (await c.get("/api/replay/state", params={"at": now})).status_code == 200
+    assert db.calls == 1 + 5  # the timed-out request never queried
+
+
+async def test_waiters_beyond_the_cap_get_503_at_once(monkeypatch):
+    monkeypatch.setattr(replay, "MAX_WAITERS", 2)
+    monkeypatch.setattr(replay, "SLOT_WAIT_S", 30.0)
+    c, db = _gated_client()
+    async with c:
+        now = time.time()
+        holder = asyncio.create_task(_vessels(c, now))
+        await asyncio.sleep(0.05)
+        waiters = [asyncio.create_task(_vessels(c, now)) for _ in range(2)]
+        await asyncio.sleep(0.05)
+        t0 = time.monotonic()
+        extra = await _vessels(c, now)
+        assert extra.status_code == 503 and extra.headers["retry-after"] == "2"
+        assert time.monotonic() - t0 < 1  # rejected without waiting
+        db.open.set()
+        done = await asyncio.gather(holder, *waiters)
+    assert [r.status_code for r in done] == [200, 200, 200]
+    assert db.calls == 3
+
+
+def test_default_slot_limits():
+    assert replay.SLOT_WAIT_S == 5.0 and replay.MAX_WAITERS == 8
