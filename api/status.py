@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from api.db import Db
+from shared.streams import day_key
 
 log = logging.getLogger("api.status")
 
@@ -45,19 +49,36 @@ def _num(v: str | None, cast: type) -> Any:
         return None
 
 
+REDIS_TIMEOUT_S = 2.0
+STATUS_TTL_S = 5.0
+
+
 async def _redis_part(redis: Any) -> dict[str, Any]:
-    async with redis.pipeline(transaction=False) as pipe:
-        pipe.get("stats:events_total")
-        for s in SOURCES:
-            pipe.get(f"stats:events_total:{s}")
-        for s in SOURCES:
-            pipe.hgetall(f"health:{s}")
-        res = await pipe.execute()
+    """Counters and feed health; nulls when Redis is down or slow."""
+    try:
+        async with asyncio.timeout(REDIS_TIMEOUT_S):
+            async with redis.pipeline(transaction=False) as pipe:
+                pipe.get("stats:events_total")
+                pipe.get(day_key(datetime.now(UTC)))
+                for s in SOURCES:
+                    pipe.get(f"stats:events_total:{s}")
+                for s in SOURCES:
+                    pipe.hgetall(f"health:{s}")
+                res = await pipe.execute()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("status: Redis unavailable (%s)", type(exc).__name__)
+        return {
+            "total": None,
+            "today": None,
+            "by_source": {s: None for s in SOURCES},
+            "health": {s: {} for s in SOURCES},
+        }
     n = len(SOURCES)
     return {
         "total": _num(_s(res[0]), int) or 0,
-        "by_source": {s: _num(_s(res[1 + i]), int) or 0 for i, s in enumerate(SOURCES)},
-        "health": {s: _hash(res[1 + n + i]) for i, s in enumerate(SOURCES)},
+        "today": _num(_s(res[1]), int) or 0,
+        "by_source": {s: _num(_s(res[2 + i]), int) or 0 for i, s in enumerate(SOURCES)},
+        "health": {s: _hash(res[2 + n + i]) for i, s in enumerate(SOURCES)},
     }
 
 
@@ -107,6 +128,7 @@ async def build_status(redis: Any, db: Db, started_at: float) -> dict[str, Any]:
     return {
         "uptime_s": round(time.monotonic() - started_at),
         "events_total": r["total"],
+        "events_today": r["today"],
         "events_total_by_source": r["by_source"],
         "db_size_bytes": d["size"] if d else None,
         "flight_coverage": {
@@ -116,3 +138,31 @@ async def build_status(redis: Any, db: Db, started_at: float) -> dict[str, Any]:
         },
         "feeds": feeds,
     }
+
+
+class StatusCache:
+    """Serve one build of the status for `ttl` seconds; concurrent misses share it.
+
+    /api/status shares the Postgres pool with /api/healthz, so a flood of status
+    requests must not turn into a flood of queries (and false health alerts).
+    """
+
+    def __init__(self, ttl: float = STATUS_TTL_S) -> None:
+        self.ttl = ttl
+        self._value: dict[str, Any] | None = None
+        self._at = -float("inf")
+        self._lock = asyncio.Lock()
+
+    def expire(self) -> None:
+        self._at = -float("inf")
+
+    async def get(
+        self, build: Callable[[], Awaitable[dict[str, Any]]]
+    ) -> dict[str, Any]:
+        if self._value is not None and time.monotonic() - self._at < self.ttl:
+            return self._value
+        async with self._lock:
+            if self._value is None or time.monotonic() - self._at >= self.ttl:
+                self._value = await build()
+                self._at = time.monotonic()
+            return self._value

@@ -10,7 +10,6 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
-import redis.asyncio as aioredis
 from fastapi import FastAPI
 
 from api.db import Db
@@ -18,10 +17,12 @@ from api.live_state import LiveState
 from api.routes import router as api_router
 from api.seed import seed_live_state
 from api.stats import RightNow
+from api.status import StatusCache
 from api.tail import TailHealth, note_stream_ids
 from api.tail import tail as run_tail
-from api.ws import PING_INTERVAL_S, Hub
+from api.ws import MAX_CLIENTS, PING_INTERVAL_S, RESYNC_INTERVAL_S, Hub
 from api.ws import router as ws_router
+from shared.redis_client import connect
 
 log = logging.getLogger("api")
 
@@ -36,6 +37,8 @@ def create_app(
     seed: bool = True,
     delta_interval: float = DELTA_INTERVAL_S,
     ping_interval: float = PING_INTERVAL_S,
+    resync_interval: float = RESYNC_INTERVAL_S,
+    max_clients: int = MAX_CLIENTS,
     redis_url: str | None = None,
     database_url: str | None = None,
 ) -> FastAPI:
@@ -43,7 +46,12 @@ def create_app(
     database_url = database_url or os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
 
     live = LiveState()
-    hub = Hub(live, ping_interval=ping_interval)
+    hub = Hub(
+        live,
+        ping_interval=ping_interval,
+        resync_interval=resync_interval,
+        max_clients=max_clients,
+    )
     health = TailHealth()
     db = Db(database_url)
 
@@ -80,9 +88,10 @@ def create_app(
     app.state.hub = hub
     app.state.health = health
     app.state.tail_task = None
-    app.state.redis = aioredis.from_url(redis_url)  # lazy: connects on first use
+    app.state.redis = connect(redis_url)  # lazy: connects on first use
     app.state.db = db
     app.state.right_now = RightNow(live)
+    app.state.status_cache = StatusCache()
     app.state.started_at = time.monotonic()
     app.include_router(ws_router)
     app.include_router(api_router)

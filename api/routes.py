@@ -71,7 +71,7 @@ async def stats_now(request: Request) -> dict[str, Any]:
 @router.get("/status")
 async def status(request: Request) -> dict[str, Any]:
     s = request.app.state
-    return await build_status(s.redis, s.db, s.started_at)
+    return await s.status_cache.get(lambda: build_status(s.redis, s.db, s.started_at))
 
 
 @router.get("/healthz")

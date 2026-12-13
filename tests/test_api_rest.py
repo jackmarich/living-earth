@@ -133,3 +133,47 @@ def test_healthz_503_names_failed_checks(app):
         res = c.get("/api/healthz")
     assert res.status_code == 503
     assert res.json()["failed"] == ["postgres"]
+
+
+def test_status_without_redis_degrades_redis_fields_to_null():
+    app = create_app(
+        tail=False, seed=False, database_url=DEAD_DB, redis_url="redis://127.0.0.1:1/0"
+    )
+    with TestClient(app) as c:
+        res = c.get("/api/status")
+    assert res.status_code == 200
+    b = res.json()
+    assert b["events_total"] is None and b["events_today"] is None
+    assert b["events_total_by_source"] == {"usgs": None, "adsbfi": None}
+    assert b["flight_coverage"]["tiles"] is None
+    assert all(f["last_ok_at"] is None for f in b["feeds"])
+    assert isinstance(b["uptime_s"], int)
+
+
+def test_status_reports_events_ingested_today(app):
+    from shared.streams import day_key
+
+    with TestClient(app) as c:
+        r = fakeredis.aioredis.FakeRedis()
+        app.state.redis = r
+
+        async def seed() -> None:
+            await r.set("stats:events_total", 100)
+            await r.set(day_key(datetime.now(UTC)), 7)
+            await r.set(day_key(datetime.now(UTC) - timedelta(days=1)), 50)
+
+        c.portal.call(seed)  # type: ignore[union-attr]
+        b = c.get("/api/status").json()
+    assert b["events_total"] == 100 and b["events_today"] == 7
+
+
+def test_status_is_cached_briefly(app):
+    with TestClient(app) as c:
+        r = fakeredis.aioredis.FakeRedis()
+        app.state.redis = r
+        c.portal.call(r.set, "stats:events_total", 1)  # type: ignore[union-attr]
+        assert c.get("/api/status").json()["events_total"] == 1
+        c.portal.call(r.set, "stats:events_total", 2)  # type: ignore[union-attr]
+        assert c.get("/api/status").json()["events_total"] == 1  # cached
+        app.state.status_cache.expire()
+        assert c.get("/api/status").json()["events_total"] == 2

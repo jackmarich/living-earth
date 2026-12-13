@@ -1,4 +1,10 @@
-"""WebSocket hub: snapshot on connect, then batched deltas; slow clients are dropped."""
+"""WebSocket hub: snapshot on connect, then batched deltas; slow clients are dropped.
+
+Abuse limits: the serialized snapshot is cached per layer set and rebuilt at most
+once per tick, `layers`/`resync` requests are served at most once per
+RESYNC_INTERVAL_S per client (extra requests coalesce into one), and the number
+of connections is capped.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import time
 from typing import Any
 
@@ -15,10 +22,14 @@ from api.live_state import FIELDS, LiveState
 
 log = logging.getLogger("api.ws")
 
-SEND_TIMEOUT_S = 5.0
+SEND_TIMEOUT_S = 5.0  # deltas and pings
+# A snapshot is ~280 KB compressed at 12k aircraft: give slow links time.
+SNAPSHOT_SEND_TIMEOUT_S = 30.0
 QUEUE_SIZE = 16
 PING_INTERVAL_S = 15.0
 HELLO_TIMEOUT_S = 1.0
+RESYNC_INTERVAL_S = 2.0
+MAX_CLIENTS = 300
 
 router = APIRouter()
 
@@ -31,8 +42,12 @@ class Client:
     def __init__(self, ws: Any, kinds: set[str], queue_size: int) -> None:
         self.ws = ws
         self.kinds = kinds
-        self.queue: asyncio.Queue[str] = asyncio.Queue(maxsize=queue_size)
+        # (text, send timeout in seconds)
+        self.queue: asyncio.Queue[tuple[str, float]] = asyncio.Queue(maxsize=queue_size)
         self.last_enqueued = time.monotonic()
+        self.last_snapshot = -math.inf
+        self.pending_resync = False
+        self.pending_kinds: set[str] | None = None
         self.sender: asyncio.Task[None] | None = None
 
 
@@ -43,29 +58,58 @@ class Hub:
         send_timeout: float = SEND_TIMEOUT_S,
         queue_size: int = QUEUE_SIZE,
         ping_interval: float = PING_INTERVAL_S,
+        snapshot_timeout: float = SNAPSHOT_SEND_TIMEOUT_S,
+        resync_interval: float = RESYNC_INTERVAL_S,
+        max_clients: int = MAX_CLIENTS,
     ) -> None:
         self.live = live
         self.send_timeout = send_timeout
+        self.snapshot_timeout = snapshot_timeout
+        self.resync_interval = resync_interval
+        self.max_clients = max_clients
         self.queue_size = queue_size
         self.ping_interval = ping_interval
         self.clients: set[Client] = set()
+        self.connections = 0  # open sockets, including ones still in the hello phase
         self._closers: set[asyncio.Task[None]] = set()
+        # Serialized snapshots by layer set. Cleared on every tick that drained
+        # changes, so a cached snapshot plus the next delta is always complete.
+        self._snapshots: dict[frozenset[str], str] = {}
+
+    def snapshot_text(self, kinds: frozenset[str]) -> str:
+        text = self._snapshots.get(kinds)
+        if text is None:
+            text = self._snapshots[kinds] = _dumps(self.live.snapshot(set(kinds)))
+        return text
 
     # -- client lifecycle -------------------------------------------------
     def register(self, ws: Any, kinds: set[str]) -> Client:
         c = Client(ws, kinds, self.queue_size)
         self.clients.add(c)
-        self._enqueue(c, _dumps(self.live.snapshot(kinds)))
+        self._send_snapshot(c, time.monotonic())
         c.sender = asyncio.create_task(self._send_loop(c))
         return c
 
     def resync(self, c: Client, kinds: set[str] | None = None) -> None:
-        """Replace anything still queued with a fresh snapshot."""
+        """Replace anything queued with a fresh snapshot, at most once per
+        `resync_interval`; requests inside the window coalesce into one, served
+        on a later tick with the latest kinds."""
         if kinds is not None:
-            c.kinds = kinds
+            c.pending_kinds = kinds
+        now = time.monotonic()
+        if now - c.last_snapshot >= self.resync_interval:
+            self._send_snapshot(c, now)
+        else:
+            c.pending_resync = True
+
+    def _send_snapshot(self, c: Client, now: float) -> None:
+        if c.pending_kinds is not None:
+            c.kinds, c.pending_kinds = c.pending_kinds, None
+        c.pending_resync = False
+        c.last_snapshot = now
         while not c.queue.empty():
             c.queue.get_nowait()
-        self._enqueue(c, _dumps(self.live.snapshot(c.kinds)))
+        self._enqueue(c, self.snapshot_text(frozenset(c.kinds)), self.snapshot_timeout)
 
     def unregister(self, c: Client) -> None:
         self.clients.discard(c)
@@ -93,9 +137,11 @@ class Hub:
             await asyncio.wait_for(c.ws.close(code=1013), timeout=2.0)
 
     # -- sending ----------------------------------------------------------
-    def _enqueue(self, c: Client, text: str) -> None:
+    def _enqueue(self, c: Client, text: str, timeout: float | None = None) -> None:
         try:
-            c.queue.put_nowait(text)
+            c.queue.put_nowait(
+                (text, self.send_timeout if timeout is None else timeout)
+            )
             c.last_enqueued = time.monotonic()
         except asyncio.QueueFull:
             self._drop(c, "send queue full")
@@ -103,8 +149,8 @@ class Hub:
     async def _send_loop(self, c: Client) -> None:
         try:
             while True:
-                text = await c.queue.get()
-                await asyncio.wait_for(c.ws.send_text(text), timeout=self.send_timeout)
+                text, timeout = await c.queue.get()
+                await asyncio.wait_for(c.ws.send_text(text), timeout=timeout)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -114,6 +160,8 @@ class Hub:
     def broadcast(self) -> None:
         """Drain pending changes once and fan them out, filtered per client."""
         delta = self.live.drain_changes()
+        if delta["layers"]:
+            self._snapshots.clear()
         by_kinds: dict[frozenset[str], str | None] = {}
         now = time.monotonic()
         for c in list(self.clients):
@@ -132,6 +180,9 @@ class Hub:
                 self._enqueue(
                     c, _dumps({"t": "ping", "server_time": round(time.time(), 3)})
                 )
+        for c in list(self.clients):
+            if c.pending_resync and now - c.last_snapshot >= self.resync_interval:
+                self._send_snapshot(c, now)
 
     async def run(self, interval: float, expire_every: float = 10.0) -> None:
         from datetime import UTC, datetime
@@ -171,6 +222,19 @@ def _decode(message: dict[str, Any]) -> Any:
 async def ws_endpoint(websocket: WebSocket) -> None:
     hub: Hub = websocket.app.state.hub
     await websocket.accept()
+    if hub.connections >= hub.max_clients:
+        log.warning("refusing websocket: %d connections open", hub.connections)
+        with contextlib.suppress(Exception):
+            await websocket.close(code=1013)
+        return
+    hub.connections += 1
+    try:
+        await _serve(hub, websocket)
+    finally:
+        hub.connections -= 1
+
+
+async def _serve(hub: Hub, websocket: WebSocket) -> None:
     kinds = set(FIELDS)
     try:
         first = await asyncio.wait_for(websocket.receive(), timeout=HELLO_TIMEOUT_S)
