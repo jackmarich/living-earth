@@ -90,7 +90,7 @@ def _vessel_event(r: Any) -> Event:
     )  # fmt: skip
 
 
-def _quake_event(r: Any) -> Event:
+def quake_event(r: Any) -> Event:
     attrs: dict[str, Any] = {
         "mag": r["mag"], "place": r["place"], "depth_km": r["depth_km"], "url": r["url"],
         "magType": r["mag_type"],
@@ -107,7 +107,7 @@ def _storm_event(r: Any) -> Event:
     return storm_event(_attrs(r["data"]), r["updated_at"])
 
 
-def _fire_event(r: Any) -> Event:
+def fire_event(r: Any) -> Event:
     return Event(
         source="firms", kind="fire", entity_id=r["key"], observed_at=r["observed_at"],
         received_at=r["received_at"], lon=r["lon"], lat=r["lat"], attrs={"frp": r["frp"]},
@@ -159,9 +159,9 @@ async def seed_live_state(
         await conn.close()
     for kind, rows, build in (
         ("aircraft", aircraft, _aircraft_event),
-        ("earthquake", quakes, _quake_event),
+        ("earthquake", quakes, quake_event),
         ("vessel", vessels, _vessel_event),
-        ("fire", fires, _fire_event),
+        ("fire", fires, fire_event),
         ("storm", storms, _storm_event),
     ):
         for r in rows:

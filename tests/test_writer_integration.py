@@ -89,7 +89,9 @@ def quake(mag: float, updated: datetime, eid: str = "us7000test") -> Event:
 async def test_migrate_idempotent(db_url):
     c = await asyncpg.connect(db_url)
     try:
-        assert await migrate(c) == ["001_init", "002_fires", "003_storms"]
+        assert await migrate(c) == [
+            "001_init", "002_fires", "003_storms", "004_replay",
+        ]  # fmt: skip
         assert await migrate(c) == []
     finally:
         await c.close()

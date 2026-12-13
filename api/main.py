@@ -14,6 +14,7 @@ from fastapi import FastAPI
 
 from api.db import Db
 from api.live_state import LiveState
+from api.replay import router as replay_router
 from api.routes import router as api_router
 from api.seed import seed_live_state
 from api.stats import RightNow
@@ -95,6 +96,7 @@ def create_app(
     app.state.started_at = time.monotonic()
     app.include_router(ws_router)
     app.include_router(api_router)
+    app.include_router(replay_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:

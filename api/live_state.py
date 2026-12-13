@@ -98,6 +98,11 @@ _ROW = {
 }
 
 
+def live_row(e: Event) -> list[Any]:
+    """The live row of an aircraft, earthquake, vessel or storm (field order: FIELDS)."""
+    return _ROW[e.kind](e)
+
+
 class LiveState:
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self._clock = clock  # epoch seconds; fires older than FIRE_TTL_S are skipped
