@@ -109,6 +109,18 @@ m/s = kt*0.514444. Nothing here is metric; the parser must convert and handle
   not found.
 - Polling policy: not found beyond the 1 req/s limit.
 
+## Decision (2026-12-13, controller; author delegated all calls)
+
+**v1 flights use adsb.fi open data.** Verified in a browser on 2026-12-13:
+
+- **adsb.fi** ([README](https://github.com/adsbfi/opendata/blob/main/README.md)): the public `v3/lat/{lat}/lon/{lon}/dist/{dist}` endpoint, up to 250 NM, 1 req/s. The terms say personal, non-commercial use, and you "must cite adsb.fi and include a link". The feeder-only `/v2/snapshot` returns every aircraft, refreshed twice a minute, and feeder IPs get access automatically (this is the v4 upgrade).
+- **airplanes.live** ([terms](https://airplanes.live/terms-of-use/)): rejected. Its general terms forbid publicly displaying content, and compiling a database through systematic retrieval, without written permission. Paid API plans start at $25/month, but those terms still apply.
+- **adsb.lol** ([API](https://www.adsb.lol/docs/open-data/api/), [sponsor](https://www.adsb.lol/sponsor)): the cleanest license (ODbL 1.0). But it allows 500 requests/day without a key and 7,200/day for feeders, paid plans cost €20–99/month for 6,000–18,000/day, and whole-world queries only come with the €499/month plan. That's too few requests for a live globe at a portfolio budget. It stays the backup source.
+
+**Attribution shown on the site:** "Flight data: [adsb.fi](https://adsb.fi)" and "Earthquake data courtesy of the U.S. Geological Survey."
+
+_The earlier recommendation below is superseded._
+
 ## Recommendation
 
 **Use airplanes.live for v1 (author must first confirm its terms in a

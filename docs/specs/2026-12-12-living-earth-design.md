@@ -2,6 +2,8 @@
 
 _Written 2026-12-12. Project #2 of the geo-projects series (see `../../../ROADMAP.md`)._
 
+> **Revision 2026-12-13: flight source.** OpenSky's terms require a written license for any live product, so v1 flights come from **adsb.fi open data** instead (the fallback this design already named). adsb.fi has no public whole-world endpoint, so the collector tiles the globe into 250 NM circles and spends its 1 request/second on the busiest airspace first. Busy airspace refreshes every ~2–5 minutes and quiet airspace every ~30. The receiver (v4) later unlocks adsb.fi's feeder-only whole-world snapshot every 30 s. Details: `docs/data-sources.md`. Sections below are updated where OpenSky was named.
+
 ## Intent
 
 Living Earth is a public website showing a dark 3D globe with everything moving on the planet right now: planes, ships, earthquakes, wildfires and storms. It updates live, and you can click anything to learn about it.
@@ -39,7 +41,8 @@ Living Earth is a public website showing a dark 3D globe with everything moving 
 ## Constraints
 
 - **Budget:** Willing to spend money on reliability and polish (server ~$10–20/month, domain, an ADS-B receiver ~$80–120). Not on paid data feeds.
-- **OpenSky (flights):** Registered free accounts get 4,000 API credits/day. A whole-world snapshot (`/api/states/all`) costs 4 credits, so about 1,000 world snapshots/day, or one every ~87 seconds. Authentication is OAuth2 client credentials. Remaining credits come back in the `X-Rate-Limit-Remaining` header, and a 429 response means the budget is spent. Smaller bounding boxes cost fewer credits.
+- **adsb.fi (flights, replaces OpenSky):** Public open-data endpoint, radius queries up to 250 NM, 1 request/second, no auth. Personal, non-commercial use, and the site must cite adsb.fi with a link. Feeders (people running a receiver) also get `/v2/snapshot`: every aircraft worldwide, once per 30 s, requested from the feeder's own IP.
+- **OpenSky (flights; ruled out, kept for the record):** Registered free accounts get 4,000 API credits/day. A whole-world snapshot (`/api/states/all`) costs 4 credits, so about 1,000 world snapshots/day, or one every ~87 seconds. Authentication is OAuth2 client credentials. Remaining credits come back in the `X-Rate-Limit-Remaining` header, and a 429 response means the budget is spent. Smaller bounding boxes cost fewer credits.
 - **aisstream.io (ships):** Free, global, delivered over a WebSocket after registering for an API key. You subscribe with bounding boxes. Coverage comes from land-based receivers only, so coasts and straits are full and open ocean is empty. The free tier may lag 1–3 minutes (unverified).
 - **USGS (earthquakes), NASA FIRMS (fires), NOAA/NHC (storms):** Simple public feeds with no meaningful limits for this use. FIRMS needs a free map key.
 - **Data terms:** Each source has attribution and usage terms. The site must show attribution for every source in the UI and README. **The builder reads OpenSky's and aisstream's terms in week one, before writing the flight collector.** OpenSky in particular is aimed at non-commercial/research use, which a free portfolio project should fit. **Fallback (Claude's call):** if OpenSky's terms rule out a public live display, use a free community ADS-B feed (adsb.lol, adsb.fi or airplanes.live, whichever has workable terms and limits). The collector, status page and pitch then adapt to that source's limits instead of OpenSky's credit budget. The same check applies to aisstream for v2.
@@ -90,7 +93,13 @@ Every source is converted to the same envelope so downstream code doesn't care w
 
 ### Feeds, in build order
 
-**Flights (OpenSky) — v1**
+**Flights (adsb.fi) — v1**
+- Tile the world (lat −60° to 75°) into overlapping 250 NM circles. A scheduler picks the most overdue tile each 1.1 s: busy tiles (50+ planes) every 2 min, 10–49 every 5 min, 1–9 every 10 min, empty every 30 min.
+- Overlapping tiles return the same plane, so keep only the newest report per aircraft.
+- Planes not seen for 15 minutes are removed from the live view.
+- The status page shows tile coverage (tiles fetched in the last 10 minutes, median tile age).
+
+_Original OpenSky plan, superseded:_
 - Poll the whole world on a fixed interval sized to the credit budget (default 90 s, about 3,840 credits/day, leaving headroom).
 - Track remaining credits from the response header. If credits run low, slow down rather than hit 429. Show the credit level on the status page.
 - Planes not seen for 5 minutes are removed from the live view.
@@ -115,7 +124,7 @@ Every source is converted to the same envelope so downstream code doesn't care w
 
 **Own receiver (Raspberry Pi + RTL-SDR) — v4, built last**
 - Built at the very end, once everything else is built (author's decision).
-- Runs standard ADS-B decoding software, feeds OpenSky, and also sends decoded positions straight to a collector over the internet as source `receiver`.
+- Runs standard ADS-B decoding software and feeds adsb.fi (and optionally other networks). Being a feeder unlocks adsb.fi's whole-world snapshot every 30 s. That request must come from the feeder's IP, so the Pi fetches the snapshot and relays it to the server, replacing tile polling. It also sends decoded positions straight to a collector over the internet as source `receiver`.
 - Planes seen by both OpenSky and the receiver are merged by ICAO24, keeping the newest position.
 - The site shows "N planes currently tracked by my own antenna" and highlights its coverage circle.
 - **Privacy (author's decision):** the antenna's exact location is never published. The coverage circle is centered on the author's city (city center, not home). The real coordinates live only in the server's secret config, never in the repo, the frontend, API responses or the demo video. Individual planes the receiver sees still show at their real positions.
@@ -168,7 +177,7 @@ This runs in the browser so the server only sends real data. The prediction func
 
 Public, linked from the header. It's part of the showcase, aimed at engineers:
 - Per feed: last successful fetch, events per minute, data lag (observed vs received), errors in the last 24 h.
-- OpenSky credits remaining today.
+- Flight tile coverage: tiles fetched in the last 10 minutes and median tile age.
 - Total events ingested (today and all time), database size, uptime.
 
 ### Analytics and anomalies (v3)
@@ -187,7 +196,7 @@ Thresholds are tuned by looking at real data. The builder starts with sensible d
 |---|---|---|
 | **v1** | Flights + earthquakes, live globe, smooth motion, click details, "right now" panel, status page, deployed on a public HTTPS URL | It has run 7 days unattended with no gap over 10 minutes **caused by our own pipeline** in either feed, and 10,000 planes move smoothly (steady ~60 fps, never below 30) on a few-years-old laptop with integrated graphics |
 | **v2** | Ships, fires, storms, 24-hour replay | All five feeds live for 7 days; replay works for any point in the last 24 h |
-| **v3** | Anomaly detection, smart credit budgeting | Anomalies appear on the globe and in the list |
+| **v3** | Anomaly detection | Anomalies appear on the globe and in the list |
 | **v4** | Own ADS-B receiver (built last, once everything else is done) | Receiver planes show on the site, with the coverage circle blurred to the author's city |
 | **Launch** | README with architecture diagram and real numbers, 30–60 s demo video, LinkedIn post | Published |
 
