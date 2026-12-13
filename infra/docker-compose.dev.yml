@@ -1,0 +1,14 @@
+# Local dev services. Dev-only credentials; ports bound to localhost.
+services:
+  redis:
+    image: redis:7
+    ports:
+      - "127.0.0.1:6379:6379"
+  db:
+    image: timescale/timescaledb-ha:pg16
+    environment:
+      POSTGRES_USER: living
+      POSTGRES_PASSWORD: living
+      POSTGRES_DB: living
+    ports:
+      - "127.0.0.1:5432:5432"
