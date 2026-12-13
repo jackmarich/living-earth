@@ -284,7 +284,7 @@ export function GlobePage() {
         <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count, storm: st.count }} onToggle={toggle} />
       </div>
       <div className="col col-right">
-        <RightNowPanel nowSec={client.serverNow()} onSelectQuake={selectQuake} />
+        <RightNowPanel nowSec={client.serverNow()} onSelectQuake={selectQuake} replaying={replaying} />
         {selection && (
           <DetailsPanel
             key={`${selection.kind}:${selection.id}`}
@@ -297,8 +297,11 @@ export function GlobePage() {
           />
         )}
       </div>
-      <Timeline replay={replay} serverNow={serverNow} onEnter={enterReplay} onLive={goLive} escapeBusy={selection !== null} />
-      <Attribution />
+      {/* One bottom stack: the credit line sits under the bar however many lines it wraps to. */}
+      <div className="bottom">
+        <Timeline replay={replay} serverNow={serverNow} onEnter={enterReplay} onLive={goLive} escapeBusy={selection !== null} />
+        <Attribution />
+      </div>
     </div>
   )
 }

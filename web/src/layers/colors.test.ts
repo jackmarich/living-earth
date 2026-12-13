@@ -6,7 +6,8 @@ import {
   FIRE_LEGEND,
   fireColor,
   fireOpacity,
-  fireRadiusPx,
+  fireRadiusM,
+  FIRE_MAX_RADIUS_M,
   magRadiusPx,
   quakeOpacity,
   VESSEL_CATS,
@@ -166,12 +167,13 @@ describe('fires', () => {
     expect(fireColor(Number.NaN)).toEqual(fireColor(1))
   })
 
-  it('radius grows with detections, clamped 2..9 px', () => {
-    expect(fireRadiusPx(1)).toBe(2)
-    expect(fireRadiusPx(null)).toBe(2)
-    expect(fireRadiusPx(0)).toBe(2)
-    expect(fireRadiusPx(4)).toBeGreaterThan(fireRadiusPx(2))
-    expect(fireRadiusPx(10_000)).toBe(9)
+  it('radius (m) grows with detections and stays inside half a 0.1° cell', () => {
+    expect(fireRadiusM(1)).toBe(1500)
+    expect(fireRadiusM(null)).toBe(1500)
+    expect(fireRadiusM(0)).toBe(1500)
+    expect(fireRadiusM(4)).toBeGreaterThan(fireRadiusM(2))
+    expect(fireRadiusM(10_000)).toBe(FIRE_MAX_RADIUS_M)
+    expect(FIRE_MAX_RADIUS_M).toBeLessThanOrEqual(5500) // 0.1° ≈ 11 km: neighbours never merge
   })
 
   it('opacity fades from 1 to 0.25 over 24 h', () => {

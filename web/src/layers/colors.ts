@@ -200,13 +200,14 @@ export function fireColor(frpMw: number | null): RGB {
   return sample(FIRE, v)
 }
 
-export const FIRE_MIN_RADIUS_PX = 2
-export const FIRE_MAX_RADIUS_PX = 9
+export const FIRE_MIN_RADIUS_M = 1500
+/** Under half a 0.1° cell (~11 km), so neighbouring cells stay apart when zoomed in. */
+export const FIRE_MAX_RADIUS_M = 5000
 
-/** Cell radius (px) from its detection count: 2 px for one, +1.75 px per doubling, at most 9. */
-export function fireRadiusPx(n: number | null): number {
+/** Cell radius (m) from its detection count: 1.5 km for one, +600 m per doubling, at most 5 km. */
+export function fireRadiusM(n: number | null): number {
   const k = n == null || !Number.isFinite(n) ? 1 : Math.max(1, n)
-  return Math.min(FIRE_MAX_RADIUS_PX, FIRE_MIN_RADIUS_PX + 1.75 * Math.log2(k))
+  return Math.min(FIRE_MAX_RADIUS_M, FIRE_MIN_RADIUS_M + 600 * Math.log2(k))
 }
 
 /** Cell opacity from the age (s) of its newest detection: 1 at 0 h, linear to 0.25 at 24 h. */

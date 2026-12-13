@@ -3,7 +3,7 @@ import type { Accessor } from '@deck.gl/core'
 import { KindStore } from '../live/KindStore'
 import { FIELDS } from '../live/protocol'
 import { FIRE_LAYER_ID, FIRE_WINDOW_SEC, fireLayers } from './fireLayer'
-import { fireColor, fireOpacity, fireRadiusPx } from './colors'
+import { fireColor, fireOpacity, fireRadiusM } from './colors'
 
 const F = FIELDS.fire
 type Extra = Record<string, unknown>
@@ -48,8 +48,8 @@ describe('fire layers', () => {
     const main = fireLayers({ store, version: 1, visible: true, nowSec: NOW, selectedSlot: null }).find((l) => l.id === FIRE_LAYER_ID)!
     const p = main.props as unknown as Record<string, Accessor<unknown, unknown>>
     expect(call(p.getPosition, 0)).toEqual([10, 20, 0])
-    expect(call(p.getRadius, 0)).toBe(fireRadiusPx(16))
-    expect(call(p.getRadius, 1)).toBe(fireRadiusPx(1))
+    expect(call(p.getRadius, 0)).toBe(fireRadiusM(16))
+    expect(call(p.getRadius, 1)).toBe(fireRadiusM(1))
     const c0 = call(p.getFillColor, 0) as number[]
     expect(c0.slice(0, 3)).toEqual(fireColor(50))
     expect(c0[3]).toBe(255)
@@ -64,6 +64,19 @@ describe('fire layers', () => {
     const glow = layers[0]
     expect(glow.props.pickable).toBeFalsy()
     expect(glow.props.parameters).toMatchObject({ depthCompare: 'always', blendColorDstFactor: 'one' })
+    // Distinct hotspots at globe zoom: sized in meters, clamped in pixels, the glow at most 2x the core.
+    type Radii = { radiusUnits: string; radiusMinPixels: number; radiusMaxPixels: number }
+    const core = layers[1].props as unknown as Radii
+    const halo = glow.props as unknown as Radii
+    expect(core.radiusUnits).toBe('meters')
+    expect(halo.radiusUnits).toBe('meters')
+    expect(core.radiusMinPixels).toBeGreaterThanOrEqual(1)
+    expect(core.radiusMaxPixels).toBeLessThanOrEqual(8)
+    expect(halo.radiusMinPixels).toBeLessThanOrEqual(2 * core.radiusMinPixels)
+    expect(halo.radiusMaxPixels).toBeLessThanOrEqual(2 * core.radiusMaxPixels)
+    const g = glow.props as unknown as Record<string, Accessor<unknown, unknown>>
+    expect(call(g.getRadius, 0)).toBeLessThanOrEqual(2 * fireRadiusM(1))
+    expect((call(g.getFillColor, 0) as number[])[3]).toBeLessThanOrEqual(Math.round(255 * 0.08))
     const p = layers[1].props as unknown as Record<string, Accessor<unknown, unknown>>
     expect(call(p.getLineWidth, 1)).toBeGreaterThan(0)
     expect(call(p.getLineWidth, 0)).toBe(0)

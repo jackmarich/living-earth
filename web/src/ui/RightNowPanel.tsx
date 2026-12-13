@@ -21,9 +21,12 @@ export const STATS_POLL_MS = 10_000
 export function RightNowPanel({
   nowSec,
   onSelectQuake,
+  replaying = false,
 }: {
   nowSec: number
   onSelectQuake: (id: string) => void
+  /** These figures are always live: during a replay say so, so they aren't read as the replayed moment. */
+  replaying?: boolean
 }) {
   const { data, error } = usePoll<StatsNow>('/api/stats/now', STATS_POLL_MS)
   const regions = data ? [...data.regions].sort((a, b) => b.aircraft - a.aircraft) : []
@@ -39,9 +42,9 @@ export function RightNowPanel({
     .sort((a, b) => b[1] - a[1])
   const topFire = Math.max(1, ...fireRegions.map(([, n]) => n))
   return (
-    <section className="panel rightnow" aria-label="Right now">
+    <section className={`panel rightnow${replaying ? ' live-only' : ''}`} aria-label={replaying ? 'Live now' : 'Right now'}>
       <h2 className="label">
-        Right now {error && !data && <span className="warn">offline</span>}
+        {replaying ? 'Live now' : 'Right now'} {error && !data && <span className="warn">offline</span>}
       </h2>
       <dl className="kpis">
         <div>
