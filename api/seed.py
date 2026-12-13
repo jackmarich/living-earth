@@ -9,7 +9,7 @@ from typing import Any
 
 import asyncpg
 
-from api.live_state import AIRCRAFT_TTL_S, EARTHQUAKE_TTL_S, LiveState
+from api.live_state import AIRCRAFT_TTL_S, EARTHQUAKE_TTL_S, VESSEL_TTL_S, LiveState
 from shared.events import Event
 
 log = logging.getLogger("api.seed")
@@ -23,6 +23,16 @@ SELECT DISTINCT ON (entity_id)
        alt_m, speed_ms, heading_deg, attrs
 FROM positions
 WHERE kind = 'aircraft' AND observed_at > $1
+ORDER BY entity_id, observed_at DESC
+"""
+
+_VESSEL_SQL = """
+SELECT DISTINCT ON (entity_id)
+       entity_id, source, observed_at, received_at,
+       ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat,
+       speed_ms, heading_deg, attrs
+FROM positions
+WHERE kind = 'vessel' AND observed_at > $1
 ORDER BY entity_id, observed_at DESC
 """
 
@@ -50,6 +60,14 @@ def _aircraft_event(r: Any) -> Event:
     )  # fmt: skip
 
 
+def _vessel_event(r: Any) -> Event:
+    return Event(
+        source=r["source"], kind="vessel", entity_id=r["entity_id"],
+        observed_at=r["observed_at"], received_at=r["received_at"], lon=r["lon"], lat=r["lat"],
+        speed_ms=r["speed_ms"], heading_deg=r["heading_deg"], attrs=_attrs(r["attrs"]),
+    )  # fmt: skip
+
+
 def _quake_event(r: Any) -> Event:
     attrs: dict[str, Any] = {
         "mag": r["mag"], "place": r["place"], "depth_km": r["depth_km"], "url": r["url"],
@@ -66,12 +84,12 @@ def _quake_event(r: Any) -> Event:
 async def seed_live_state(
     database_url: str, live: LiveState, now: datetime | None = None
 ) -> dict[str, int]:
-    """Load the latest row per aircraft (last 15 min) and quakes (last 24 h).
+    """Load the latest row per aircraft (last 15 min), vessels (30 min) and quakes (24 h).
 
     Never raises: if Postgres is unreachable or a query fails, log and leave state as is.
     """
     now = now or datetime.now(UTC)
-    loaded = {"aircraft": 0, "earthquake": 0}
+    loaded = {"aircraft": 0, "earthquake": 0, "vessel": 0}
     try:
         conn = await asyncpg.connect(database_url, timeout=CONNECT_TIMEOUT_S)
     except Exception:
@@ -82,6 +100,7 @@ async def seed_live_state(
             _AIRCRAFT_SQL, now - timedelta(seconds=AIRCRAFT_TTL_S)
         )
         quakes = await conn.fetch(_QUAKE_SQL, now - timedelta(seconds=EARTHQUAKE_TTL_S))
+        vessels = await conn.fetch(_VESSEL_SQL, now - timedelta(seconds=VESSEL_TTL_S))
     except Exception:
         log.exception("seed skipped, query failed")
         return loaded
@@ -90,6 +109,7 @@ async def seed_live_state(
     for kind, rows, build in (
         ("aircraft", aircraft, _aircraft_event),
         ("earthquake", quakes, _quake_event),
+        ("vessel", vessels, _vessel_event),
     ):
         for r in rows:
             try:

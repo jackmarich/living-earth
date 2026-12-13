@@ -25,8 +25,8 @@ ADMIN_URL = os.environ.get(
 async def test_seed_unreachable_postgres_starts_empty():
     live = LiveState()
     out = await seed_live_state("postgresql://nobody:x@127.0.0.1:1/none", live)
-    assert out == {"aircraft": 0, "earthquake": 0}
-    assert live.counts() == {"aircraft": 0, "earthquake": 0}
+    assert out == {"aircraft": 0, "earthquake": 0, "vessel": 0}
+    assert live.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0}
 
 
 @pytest_asyncio.fixture
@@ -80,7 +80,7 @@ async def test_seed_latest_row_per_aircraft_and_recent_quakes(db_url):
 
     live = LiveState()
     out = await seed_live_state(db_url, live, now=NOW)
-    assert out == {"aircraft": 2, "earthquake": 1}
+    assert out == {"aircraft": 2, "earthquake": 1, "vessel": 0}
 
     snap = live.snapshot({"aircraft", "earthquake"})["layers"]
     ac = {r[0]: r for r in snap["aircraft"]["rows"]}
@@ -88,3 +88,33 @@ async def test_seed_latest_row_per_aircraft_and_recent_quakes(db_url):
     assert ac["old1"][1] == 2.0 and ac["old1"][7] == "Cold1" and ac["old1"][8] is False
     assert [r[0] for r in snap["earthquake"]["rows"]] == ["q_recent"]
     assert snap["earthquake"]["rows"][0][3] == pytest.approx(4.6)
+
+
+def ship(eid: str, age_s: float, lon: float) -> Event:
+    t = NOW - timedelta(seconds=age_s)
+    return Event(
+        source="openwaters", kind="vessel", entity_id=eid, observed_at=t, received_at=t,
+        lon=lon, lat=10.0, speed_ms=5.0, heading_deg=90.0,
+        attrs={"name": f"S{eid}", "type": 80, "flag": "NO"},
+    )  # fmt: skip
+
+
+@pytest.mark.integration
+async def test_seed_loads_recent_vessels(db_url):
+    c = await asyncpg.connect(db_url)
+    await store_events(
+        c,
+        [
+            ship("1", 1500, 1.0),
+            ship("1", 600, 2.0),
+            ship("2", 1900, 3.0),
+            ship("3", 60, 4.0),
+        ],
+    )
+    await c.close()
+    live = LiveState()
+    out = await seed_live_state(db_url, live, now=NOW)
+    assert out["vessel"] == 2
+    rows = {r[0]: r for r in live.snapshot({"vessel"})["layers"]["vessel"]["rows"]}
+    assert set(rows) == {"1", "3"}  # "2" is older than 30 min
+    assert rows["1"][1] == 2.0 and rows["1"][6] == "S1" and rows["1"][7] == "tanker"

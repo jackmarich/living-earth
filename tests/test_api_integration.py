@@ -172,3 +172,52 @@ async def test_healthz_ok(db_url):
     with TestClient(make_app(db_url)) as c:
         res = c.get("/api/healthz")
     assert res.status_code == 200 and res.json() == {"ok": True}
+
+
+def ship(age_s: float, lon: float, eid: str = "230111000", cat_type: int = 71) -> Event:
+    t = NOW - timedelta(seconds=age_s)
+    return Event(
+        source="openwaters", kind="vessel", entity_id=eid, observed_at=t, received_at=t,
+        lon=lon, lat=60.0, speed_ms=7.0, heading_deg=10.0,
+        attrs={"name": "ARCTIC", "type": cat_type, "class": "A", "flag": "FI", "length": 180.0,
+               "beam": 28.0, "nav_status": 0, "upstream": "terrestrial"},
+    )  # fmt: skip
+
+
+async def test_entity_vessel_with_6h_track(db_url):
+    # out of order; 5 h is inside the 6 h window, 7 h is not
+    await seed(
+        db_url,
+        [ship(60, 3.0), ship(5 * 3600, 1.0), ship(300, 2.0), ship(7 * 3600, 0.0)],
+    )
+    app = make_app(db_url)
+    app.state.live.apply(ship(60, 3.0))
+    with TestClient(app) as c:
+        body = c.get("/api/entity/vessel/230111000").json()
+        assert c.get("/api/entity/vessel/999").status_code == 404
+    assert (
+        body["id"] == "230111000"
+        and body["name"] == "ARCTIC"
+        and body["cat"] == "cargo"
+    )
+    assert [p[0] for p in body["track"]] == [1.0, 2.0, 3.0]
+    assert body["attrs"] == {
+        "type": 71, "class": "A", "length": 180.0, "beam": 28.0, "nav_status": 0,
+        "upstream": "terrestrial",
+    }  # fmt: skip
+
+
+async def test_stats_now_vessels_by_category(db_url):
+    app = make_app(db_url)
+    for i, code in enumerate([70, 71, 80, 30, None]):
+        e = ship(60, float(i), eid=str(i + 1), cat_type=code if code is not None else 0)
+        if code is None:
+            e.attrs.pop("type")
+        app.state.live.apply(e)
+    with TestClient(app) as c:
+        body = c.get("/api/stats/now").json()
+    assert body["vessels"] == {
+        "total": 5,
+        "by_cat": {"cargo": 2, "tanker": 1, "fishing": 1, "other": 1},
+    }
+    assert body["aircraft"] == 0

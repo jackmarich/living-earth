@@ -14,6 +14,8 @@ _POSITION_COLUMNS = [
     "lon", "lat", "alt_m", "speed_ms", "heading_deg", "attrs",
 ]  # fmt: skip
 
+_POSITION_KINDS = ("aircraft", "vessel")
+
 _UPSERT_QUAKE = """
 INSERT INTO earthquakes
     (id, observed_at, updated_at, geom, mag, mag_type, depth_km, place, url, received_at)
@@ -49,8 +51,8 @@ def _quake_row(e: Event) -> tuple[Any, ...]:
 
 
 async def store_events(conn: Any, events: list[Event]) -> None:
-    """Aircraft go to `positions` (bulk COPY); earthquakes are upserted."""
-    aircraft = [e for e in events if e.kind == "aircraft"]
+    """Aircraft and vessels go to `positions` (bulk COPY); earthquakes are upserted."""
+    aircraft = [e for e in events if e.kind in _POSITION_KINDS]
     quakes = [e for e in events if e.kind == "earthquake"]
 
     async with conn.transaction():

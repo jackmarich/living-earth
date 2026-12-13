@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,6 +15,8 @@ from api.status import build_status
 router = APIRouter(prefix="/api")
 
 TRACK_WINDOW = timedelta(hours=2)
+VESSEL_TRACK_WINDOW = timedelta(hours=6)
+_VESSEL_ATTRS = ("type", "class", "length", "beam", "nav_status", "upstream")
 HEALTH_TIMEOUT_S = 2.0
 
 _TRACK_SQL = """
@@ -22,11 +25,26 @@ FROM positions
 WHERE kind = 'aircraft' AND entity_id = $1 AND observed_at > $2
 ORDER BY observed_at
 """
+_VESSEL_TRACK_SQL = """
+SELECT ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat, observed_at, attrs
+FROM positions
+WHERE kind = 'vessel' AND entity_id = $1 AND observed_at > $2
+ORDER BY observed_at
+"""
 _QUAKE_SQL = """
 SELECT id, ST_X(geom::geometry) AS lon, ST_Y(geom::geometry) AS lat, mag, mag_type,
        depth_km, place, url, observed_at, updated_at
 FROM earthquakes WHERE id = $1
 """
+
+
+def _json_obj(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
 
 
 def _epoch(dt: datetime | None) -> float | None:
@@ -44,6 +62,22 @@ async def aircraft(icao24: str, request: Request) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         raise HTTPException(503, "database unavailable") from None
     row["track"] = [[p["lon"], p["lat"], _epoch(p["observed_at"])] for p in pts]
+    return row
+
+
+@router.get("/entity/vessel/{mmsi}")
+async def vessel(mmsi: str, request: Request) -> dict[str, Any]:
+    row = request.app.state.live.get("vessel", mmsi)
+    if row is None:
+        raise HTTPException(404, "unknown vessel")
+    since = datetime.now(UTC) - VESSEL_TRACK_WINDOW
+    try:
+        pts = await request.app.state.db.fetch(_VESSEL_TRACK_SQL, mmsi, since)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(503, "database unavailable") from None
+    row["track"] = [[p["lon"], p["lat"], _epoch(p["observed_at"])] for p in pts]
+    latest = _json_obj(pts[-1]["attrs"]) if pts else {}
+    row["attrs"] = {k: latest[k] for k in _VESSEL_ATTRS if k in latest}
     return row
 
 

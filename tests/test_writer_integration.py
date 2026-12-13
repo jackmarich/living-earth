@@ -280,3 +280,38 @@ async def _wait_rows(pool, n, timeout=10.0):
                 return
         await asyncio.sleep(0.1)
     raise AssertionError(f"expected {n} rows")
+
+
+def ship(i: int) -> Event:
+    return Event(
+        source="openwaters", kind="vessel", entity_id=f"2301110{i:02d}",
+        observed_at=T0 + timedelta(seconds=i), received_at=T0 + timedelta(seconds=i + 1),
+        lon=4.0 + i, lat=51.0, speed_ms=6.0, heading_deg=270.0,
+        attrs={"name": f"S{i}", "type": 70},
+    )  # fmt: skip
+
+
+async def test_store_vessel_rows(conn):
+    await store_events(conn, [ship(0), ship(1), plane(0)])
+    rows = await conn.fetch(
+        "SELECT kind, source, entity_id, speed_ms, heading_deg, attrs FROM positions "
+        "WHERE kind = 'vessel' ORDER BY entity_id"
+    )
+    assert [(r["source"], r["entity_id"]) for r in rows] == [
+        ("openwaters", "230111000"), ("openwaters", "230111001"),
+    ]  # fmt: skip
+    assert (
+        rows[0]["speed_ms"] == pytest.approx(6.0)
+        and rows[0]["attrs"] == '{"name": "S0", "type": 70}'
+    )
+
+
+async def test_writer_stores_vessels_from_stream(redis, pool):
+    await publish(redis, [ship(0), ship(1)])
+    w = Writer(redis, pool)
+    await w.ensure_groups()
+    assert await w.run_once(block_ms=200) == 2
+    async with pool.acquire() as c:
+        n = await c.fetchval("SELECT count(*) FROM positions WHERE kind = 'vessel'")
+    assert n == 2
+    assert (await redis.xpending(stream_key("vessel"), GROUP))["pending"] == 0

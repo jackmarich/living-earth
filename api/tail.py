@@ -13,7 +13,7 @@ from shared.streams import stream_key
 
 log = logging.getLogger("api.tail")
 
-STREAMS = [stream_key("aircraft"), stream_key("earthquake")]
+STREAMS = [stream_key("aircraft"), stream_key("earthquake"), stream_key("vessel")]
 BLOCK_MS = 1000
 BATCH = 1000
 BACKOFF_START_S = 1.0

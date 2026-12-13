@@ -7,15 +7,18 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from shared.ais import ship_category
 from shared.events import Event
 
 FIELDS: dict[str, list[str]] = {
     "aircraft": ["id", "lon", "lat", "alt_m", "speed_ms", "heading_deg", "t", "callsign", "on_ground"],
     "earthquake": ["id", "lon", "lat", "mag", "depth_km", "t", "place"],
+    "vessel": ["id", "lon", "lat", "speed_ms", "heading_deg", "t", "name", "cat", "flag"],
 }  # fmt: skip
 
 AIRCRAFT_TTL_S = 900.0
 EARTHQUAKE_TTL_S = 24 * 3600.0
+VESSEL_TTL_S = 1800.0
 
 
 def _num(v: Any, digits: int) -> float | None:
@@ -56,7 +59,19 @@ def _earthquake_row(e: Event) -> list[Any]:
     ]  # fmt: skip
 
 
-_ROW = {"aircraft": _aircraft_row, "earthquake": _earthquake_row}
+def _vessel_row(e: Event) -> list[Any]:
+    a = e.attrs
+    type_code = a.get("type")
+    if isinstance(type_code, bool) or not isinstance(type_code, int):
+        type_code = None
+    return [
+        e.entity_id, round(e.lon, 4), round(e.lat, 4), _num(e.speed_ms, 1),
+        _num(e.heading_deg, 1), round(e.observed_at.timestamp(), 1), _text(a.get("name")),
+        ship_category(type_code), _text(a.get("flag")),
+    ]  # fmt: skip
+
+
+_ROW = {"aircraft": _aircraft_row, "earthquake": _earthquake_row, "vessel": _vessel_row}
 
 
 class LiveState:
@@ -97,6 +112,7 @@ class LiveState:
         for kind, ttl in (
             ("aircraft", AIRCRAFT_TTL_S),
             ("earthquake", EARTHQUAKE_TTL_S),
+            ("vessel", VESSEL_TTL_S),
         ):
             seen = self._seen[kind]
             dead = [eid for eid, s in seen.items() if t - s > ttl]

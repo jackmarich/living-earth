@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,8 @@ class RightNow:
         largest = max(
             (r for r in quakes if r[3] is not None), key=lambda r: r[3], default=None
         )
+        ships = self.live.rows("vessel")
+        by_cat = Counter(r[7] for r in ships)
         result = {
             "aircraft": len(planes),
             "earthquakes_24h": len(quakes),
@@ -74,6 +77,7 @@ class RightNow:
                 if largest
                 else None
             ),
+            "vessels": {"total": len(ships), "by_cat": dict(by_cat)},
             "regions": count_regions(
                 self.regions, [r[1] for r in planes], [r[2] for r in planes]
             ),

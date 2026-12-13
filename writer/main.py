@@ -26,7 +26,12 @@ log = logging.getLogger("writer")
 GROUP = "writer"
 BATCH_MAX = 5000
 BLOCK_MS = 1000
-STREAMS = [stream_key("aircraft"), stream_key("earthquake"), FETCH_STREAM]
+STREAMS = [
+    stream_key("aircraft"),
+    stream_key("earthquake"),
+    stream_key("vessel"),
+    FETCH_STREAM,
+]
 
 DEFAULT_DATABASE_URL = "postgresql://living:living@localhost:5432/living"
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"

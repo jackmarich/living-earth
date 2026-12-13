@@ -161,8 +161,8 @@ def test_non_finite_and_bad_positions_dropped_from_wire():
 def test_unknown_kind_ignored():
     s = LiveState()
     e = plane()
-    s.apply(Event(**{**e.__dict__, "kind": "vessel"}))
-    assert s.counts() == {"aircraft": 0, "earthquake": 0}
+    s.apply(Event(**{**e.__dict__, "kind": "fire"}))
+    assert s.counts() == {"aircraft": 0, "earthquake": 0, "vessel": 0}
 
 
 def test_snapshot_size_10k():
@@ -181,3 +181,52 @@ def test_snapshot_size_10k():
     raw = json.dumps(s.snapshot({"aircraft"}), separators=(",", ":")).encode()
     assert len(gzip.compress(raw)) < 1_000_000
     assert len(raw) < 1_000_000
+
+
+def ship(eid="123456789", t=T, **kw) -> Event:
+    return Event(
+        source="openwaters", kind="vessel", entity_id=eid, observed_at=t, received_at=t,
+        lon=kw.pop("lon", 4.5), lat=kw.pop("lat", 51.9), speed_ms=kw.pop("speed_ms", 6.0),
+        heading_deg=kw.pop("heading_deg", 270.0),
+        attrs=kw.pop("attrs", {"name": " MAERSK X ", "type": 71, "flag": "DK"}),
+    )  # fmt: skip
+
+
+def test_vessel_fields_and_row():
+    assert FIELDS["vessel"] == [
+        "id", "lon", "lat", "speed_ms", "heading_deg", "t", "name", "cat", "flag",
+    ]  # fmt: skip
+    s = LiveState()
+    s.apply(ship())
+    row = rows(s.snapshot({"vessel"}), "vessel")[0]
+    assert row == [
+        "123456789",
+        4.5,
+        51.9,
+        6.0,
+        270.0,
+        T.timestamp(),
+        "MAERSK X",
+        "cargo",
+        "DK",
+    ]
+    assert s.get("vessel", "123456789")["cat"] == "cargo"
+
+
+def test_vessel_missing_attrs_and_snapshot_filter():
+    s = LiveState()
+    s.apply(ship(attrs={}))
+    assert rows(s.snapshot({"vessel"}), "vessel")[0][6:] == [None, "other", None]
+    assert "vessel" not in s.snapshot({"aircraft"})["layers"]
+    assert s.counts()["vessel"] == 1
+
+
+def test_vessel_expires_after_1800s():
+    s = LiveState()
+    s.apply(ship())
+    s.drain_changes()
+    s.expire(T + timedelta(seconds=1800))
+    assert s.counts()["vessel"] == 1
+    s.expire(T + timedelta(seconds=1801))
+    assert s.counts()["vessel"] == 0
+    assert s.drain_changes()["layers"]["vessel"]["remove"] == ["123456789"]
