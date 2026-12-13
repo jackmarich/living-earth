@@ -57,10 +57,16 @@ export interface LiveClientOptions {
   visibility?: VisibilitySource | null
   /** Local clock in ms. Default `Date.now`. */
   now?: () => number
+  /** Uniform [0, 1) source for reconnect jitter. Default `Math.random`. */
+  random?: () => number
 }
 
 export const BACKOFF_BASE_MS = 1000
 export const BACKOFF_MAX_MS = 30_000
+/** Reconnect delays are spread +-30% so a server restart doesn't get every tab back at once. */
+export const BACKOFF_JITTER = 0.3
+/** The backoff resets only once a connection has carried messages for this long. */
+export const STABLE_CONNECTION_MS = 10_000
 /** Hidden at least this long -> ask the server for a fresh snapshot on return. */
 export const RESYNC_AFTER_HIDDEN_MS = 30_000
 /** No message (data or ping) for this long -> the connection is dead; reconnect. */
@@ -120,6 +126,7 @@ export class LiveClient {
   private createSocket: (url: string) => SocketLike
   private visibility: VisibilitySource | null
   private now: () => number
+  private random: () => number
 
   private ws: SocketLike | null = null
   private running = false
@@ -128,6 +135,8 @@ export class LiveClient {
   private watchdog: ReturnType<typeof setInterval> | null = null
   private unwatchVisibility: (() => void) | null = null
   private lastMessageAt = 0
+  /** Local time the current socket opened (null until it does). */
+  private openedAt: number | null = null
   private hiddenAt: number | null = null
   private haveOffset = false
   private rejectedOffsets: number[] = []
@@ -139,6 +148,7 @@ export class LiveClient {
     this.createSocket = opts.createSocket ?? ((u) => new WebSocket(u) as unknown as SocketLike)
     this.visibility = opts.visibility === undefined ? documentVisibility() : opts.visibility
     this.now = opts.now ?? Date.now
+    this.random = opts.random ?? Math.random
   }
 
   /**
@@ -195,10 +205,12 @@ export class LiveClient {
     const ws = this.createSocket(this.url ?? defaultUrl())
     this.ws = ws
     this.awaitingSnapshot = true
+    this.openedAt = null
     this.lastMessageAt = this.now() // a connecting socket gets the full silence window
     ws.onopen = () => {
       if (ws !== this.ws) return
       this.lastMessageAt = this.now()
+      this.openedAt = this.lastMessageAt
       // The server defaults to all kinds if this takes more than 1 s.
       this.sendLayers()
     }
@@ -229,7 +241,8 @@ export class LiveClient {
   private scheduleReconnect(): void {
     if (!this.running || this.reconnectTimer) return
     this.setState('reconnecting')
-    const delay = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** this.attempt)
+    const base = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** this.attempt)
+    const delay = Math.round(base * (1 + BACKOFF_JITTER * (2 * this.random() - 1)))
     this.attempt++
     this.reconnectTimer = setTimeout(() => this.connect(), delay)
   }
@@ -281,7 +294,9 @@ export class LiveClient {
 
     const local = this.now()
     this.lastMessageAt = local
-    this.attempt = 0
+    // Not on the first message: a server that accepts, snapshots and then drops
+    // us (e.g. 1013 when full) must still see us back off.
+    if (this.openedAt !== null && local - this.openedAt >= STABLE_CONNECTION_MS) this.attempt = 0
     // Hidden tabs have throttled timers and late message delivery: skewed samples.
     if (typeof msg.server_time === 'number' && Number.isFinite(msg.server_time) && !this.visibility?.hidden()) {
       this.updateOffset(msg.server_time * 1000 - local)

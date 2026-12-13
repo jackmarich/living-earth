@@ -77,6 +77,7 @@ function make(kinds: ('aircraft' | 'earthquake')[] = ['aircraft']) {
     url: 'ws://test/ws',
     createSocket: (u) => new FakeSocket(u),
     visibility: vis,
+    random: () => 0.5, // no jitter: delays are exact
   })
   client.start()
   const ws = () => FakeSocket.all[FakeSocket.all.length - 1]
@@ -270,19 +271,48 @@ describe('LiveClient', () => {
     expect(delays).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000])
   })
 
-  it('backoff resets after a message and a 1013 close reconnects with a fresh snapshot', () => {
+  it('backoff resets only after 10 s of stable connection; a 1013 close reconnects with a fresh snapshot', () => {
     const { client, ws } = make()
-    ws().open()
-    ws().recv(snapshot([ac('a', 1, 1)]))
-    ws().serverClose() // e.g. 1013 slow client
+    ws().serverClose() // never opened: attempt 1
     vi.advanceTimersByTime(1000)
     expect(FakeSocket.all).toHaveLength(2)
     ws().open()
-    ws().recv(snapshot([ac('b', 2, 2)]))
-    ws().serverClose()
-    vi.advanceTimersByTime(1000) // back to 1 s, not 2 s
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    vi.advanceTimersByTime(2000)
+    ws().recv(delta([]))
+    ws().serverClose() // e.g. 1013 after 2 s: not stable, keep backing off
+    vi.advanceTimersByTime(1999)
+    expect(FakeSocket.all).toHaveLength(2)
+    vi.advanceTimersByTime(1)
     expect(FakeSocket.all).toHaveLength(3)
+    ws().open()
+    ws().recv(snapshot([ac('b', 2, 2)]))
+    vi.advanceTimersByTime(10_000)
+    ws().recv({ t: 'ping', server_time: 1012 }) // still talking after 10 s: stable
+    ws().serverClose()
+    vi.advanceTimersByTime(1000) // back to 1 s, not 4 s
+    expect(FakeSocket.all).toHaveLength(4)
     expect(client.layers.aircraft.has('a')).toBe(false)
+  })
+
+  it('reconnect delays get +-30% jitter', () => {
+    for (const [r, expected] of [[0, 700], [0.999_999, 1300]] as const) {
+      FakeSocket.all = []
+      const client = new LiveClient({
+        kinds: ['aircraft'],
+        url: 'ws://test/ws',
+        createSocket: (u) => new FakeSocket(u),
+        visibility: vis,
+        random: () => r,
+      })
+      client.start()
+      FakeSocket.all[0].serverClose()
+      vi.advanceTimersByTime(expected - 1)
+      expect(FakeSocket.all).toHaveLength(1)
+      vi.advanceTimersByTime(1)
+      expect(FakeSocket.all).toHaveLength(2)
+      client.stop()
+    }
   })
 
   it('setKinds sends layers when connected and a snapshot without a kind clears it', () => {
