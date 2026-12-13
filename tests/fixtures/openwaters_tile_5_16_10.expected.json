@@ -1,0 +1,350 @@
+{
+ "layer": "vessels",
+ "extent": 4096,
+ "count": 1009,
+ "geometry_types": [
+  "Point"
+ ],
+ "first": [
+  {
+   "x": 2055,
+   "y": 3108,
+   "properties": {
+    "mmsi": 2051076,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R33eVb4R6nZHtZZx7aCvzlUSvbog-ARHqNpJAiSDhKQ",
+    "age_s": 96810,
+    "flag": "BE"
+   }
+  },
+  {
+   "x": 1536,
+   "y": 3156,
+   "properties": {
+    "mmsi": 2051077,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R33eVb4R6nZHtZZx7aCvzlUSvbog-ARHqNpJAiSDhKQ",
+    "age_s": 99385,
+    "flag": "BE"
+   }
+  },
+  {
+   "x": 1766,
+   "y": 3234,
+   "properties": {
+    "mmsi": 2051078,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:ibj9R6GIy5_B3rhjVnhLoWgSqqTk_hSjyoq1SJpDKiQ",
+    "age_s": 566359,
+    "flag": "BE"
+   }
+  },
+  {
+   "x": 2026,
+   "y": 2811,
+   "properties": {
+    "mmsi": 2055019,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:ibj9R6GIy5_B3rhjVnhLoWgSqqTk_hSjyoq1SJpDKiQ",
+    "age_s": 457965,
+    "flag": "BE"
+   }
+  },
+  {
+   "x": 3460,
+   "y": 66,
+   "properties": {
+    "mmsi": 2190076,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:m4-7SUjdVBxXDWGcWUYfNoEj5wA0bYf-qNRraoMUvhc",
+    "age_s": 595715,
+    "flag": "DK"
+   }
+  },
+  {
+   "x": 902,
+   "y": 3034,
+   "properties": {
+    "mmsi": 2268120,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:P69TVC1AMdBPPNnRuE6rhndmxovPKpjujWyTSuwwl3I",
+    "age_s": 531463,
+    "flag": "FR"
+   }
+  },
+  {
+   "x": 576,
+   "y": 2997,
+   "properties": {
+    "mmsi": 2275100,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:OSgOZBfyoLOypVfWSb19JUuRaLIJ43fbmgc87RJkg9U",
+    "age_s": 2,
+    "flag": "FR"
+   }
+  },
+  {
+   "x": 586,
+   "y": 3145,
+   "properties": {
+    "mmsi": 2275120,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:OSgOZBfyoLOypVfWSb19JUuRaLIJ43fbmgc87RJkg9U",
+    "age_s": 13,
+    "flag": "FR"
+   }
+  },
+  {
+   "x": 1635,
+   "y": 1450,
+   "properties": {
+    "mmsi": 2441001,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R33eVb4R6nZHtZZx7aCvzlUSvbog-ARHqNpJAiSDhKQ",
+    "age_s": 146345,
+    "flag": "NL"
+   }
+  },
+  {
+   "x": 1690,
+   "y": 1911,
+   "properties": {
+    "mmsi": 2442005,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R33eVb4R6nZHtZZx7aCvzlUSvbog-ARHqNpJAiSDhKQ",
+    "age_s": 4,
+    "class": "A",
+    "flag": "NL"
+   }
+  },
+  {
+   "x": 1987,
+   "y": 2400,
+   "properties": {
+    "mmsi": 2444048,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R2wnx_ARndaR7lgwkB1ENy45zuUftenoaoKVSbFYOgM",
+    "age_s": 5,
+    "flag": "NL"
+   }
+  },
+  {
+   "x": 1506,
+   "y": 2222,
+   "properties": {
+    "mmsi": 2444066,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R33eVb4R6nZHtZZx7aCvzlUSvbog-ARHqNpJAiSDhKQ",
+    "age_s": 4,
+    "flag": "NL"
+   }
+  },
+  {
+   "x": 1563,
+   "y": 1919,
+   "properties": {
+    "mmsi": 2444074,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R33eVb4R6nZHtZZx7aCvzlUSvbog-ARHqNpJAiSDhKQ",
+    "age_s": 263,
+    "class": "A",
+    "flag": "NL"
+   }
+  },
+  {
+   "x": 1089,
+   "y": 2621,
+   "properties": {
+    "mmsi": 3316316,
+    "kind": "base",
+    "source": "station",
+    "station": "station:ed25519:R33eVb4R6nZHtZZx7aCvzlUSvbog-ARHqNpJAiSDhKQ",
+    "age_s": 494135,
+    "flag": "GL"
+   }
+  },
+  {
+   "x": 2521,
+   "y": 2413,
+   "properties": {
+    "mmsi": 101331361,
+    "kind": "vessel",
+    "source": "station",
+    "station": "station:ed25519:ibj9R6GIy5_B3rhjVnhLoWgSqqTk_hSjyoq1SJpDKiQ",
+    "age_s": 144558,
+    "class": "A",
+    "nav_status": 1,
+    "sog": 1.6
+   }
+  },
+  {
+   "x": 1627,
+   "y": 3900,
+   "properties": {
+    "mmsi": 144117402,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 269585,
+    "class": "A",
+    "nav_status": 0,
+    "sog": 0.0,
+    "cog": 122.0,
+    "hdg": 122.0
+   }
+  },
+  {
+   "x": 2467,
+   "y": 2897,
+   "properties": {
+    "mmsi": 161036812,
+    "kind": "vessel",
+    "source": "station",
+    "station": "station:ed25519:ibj9R6GIy5_B3rhjVnhLoWgSqqTk_hSjyoq1SJpDKiQ",
+    "age_s": 104256,
+    "class": "A",
+    "nav_status": 1,
+    "sog": 52.9
+   }
+  },
+  {
+   "x": 3601,
+   "y": 2019,
+   "properties": {
+    "mmsi": 161139422,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 150838,
+    "class": "A",
+    "nav_status": 0,
+    "sog": 0.0,
+    "cog": 183.2,
+    "hdg": 183.2
+   }
+  },
+  {
+   "x": 2141,
+   "y": 3491,
+   "properties": {
+    "mmsi": 193698705,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 524025,
+    "class": "A",
+    "nav_status": 0,
+    "sog": 0.0,
+    "cog": 27.2,
+    "hdg": 27.2
+   }
+  },
+  {
+   "x": 2113,
+   "y": 2639,
+   "properties": {
+    "mmsi": 193808573,
+    "kind": "vessel",
+    "source": "station",
+    "station": "station:ed25519:ibj9R6GIy5_B3rhjVnhLoWgSqqTk_hSjyoq1SJpDKiQ",
+    "age_s": 504126,
+    "class": "A",
+    "nav_status": 0,
+    "sog": 0.0
+   }
+  },
+  {
+   "x": 1109,
+   "y": 1710,
+   "properties": {
+    "mmsi": 194358944,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 216401,
+    "class": "A",
+    "nav_status": 5,
+    "sog": 3.2,
+    "cog": 308.8,
+    "hdg": 308.8
+   }
+  },
+  {
+   "x": 2233,
+   "y": 3338,
+   "properties": {
+    "mmsi": 202087841,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 413148,
+    "class": "A",
+    "flag": "AD",
+    "nav_status": 0,
+    "sog": 0.0,
+    "cog": 273.9,
+    "hdg": 273.9
+   }
+  },
+  {
+   "x": 113,
+   "y": 2395,
+   "properties": {
+    "mmsi": 202717569,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 339859,
+    "class": "A",
+    "flag": "AD",
+    "nav_status": 0,
+    "sog": 0.0
+   }
+  },
+  {
+   "x": 4117,
+   "y": 1671,
+   "properties": {
+    "mmsi": 202757466,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 182708,
+    "class": "A",
+    "flag": "AD",
+    "nav_status": 1,
+    "sog": 1.6,
+    "cog": 0.0,
+    "hdg": 0.0
+   }
+  },
+  {
+   "x": 3721,
+   "y": 2839,
+   "properties": {
+    "mmsi": 202787077,
+    "kind": "vessel",
+    "source": "aisstream",
+    "station": "aisstream",
+    "age_s": 63959,
+    "class": "A",
+    "flag": "AD",
+    "nav_status": 0,
+    "sog": 0.0
+   }
+  }
+ ]
+}
