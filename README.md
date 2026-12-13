@@ -2,6 +2,8 @@
 
 Live flights and earthquakes on a smooth 3D globe, fed by real-time data pipelines and predicted on the GPU between updates.
 
+**Live: [earth.jackmarich.com](https://earth.jackmarich.com)** · [status](https://earth.jackmarich.com/status)
+
 ![Live flights over Europe on the globe](docs/img/globe-europe.jpg)
 
 ## What it is
