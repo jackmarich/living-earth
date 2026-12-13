@@ -79,6 +79,16 @@ _DATA_ERRORS = (
 )
 
 
+def _log_dropped(what: str, entry_id: Any, key: str, exc: BaseException) -> None:
+    """One line per dropped entry; the traceback only at DEBUG (a poison flood
+    must not flood the logs)."""
+    eid = entry_id.decode() if isinstance(entry_id, bytes) else entry_id
+    log.warning(
+        "dropping %s entry %s on %s: %s: %s", what, eid, key, type(exc).__name__, exc
+    )
+    log.debug("traceback for dropped entry %s", eid, exc_info=exc)
+
+
 class Writer:
     def __init__(self, redis: Any, pool: Any, consumer: str = "writer-1") -> None:
         self.redis = redis
@@ -128,9 +138,9 @@ class Writer:
                         obj.detail = _strip_nul(obj.detail)
                     else:
                         obj = _parse_event(fields)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001
                     # Poison entry: never let it stall the stream. It is acked and dropped.
-                    log.exception("dropping malformed entry %s on %s", entry_id, key)
+                    _log_dropped("malformed", entry_id, key, exc)
                     obj = None
                 items.append((key, entry_id, obj))
         if not items:
@@ -148,8 +158,8 @@ class Writer:
             for k, i, o in live:
                 try:
                     await self._store([(k, i, o)])
-                except _DATA_ERRORS:
-                    log.exception("dropping unstorable entry %s on %s", i, k)
+                except _DATA_ERRORS as exc:
+                    _log_dropped("unstorable", i, k, exc)
                 ack.append((k, i))
 
         # Ack only after the DB commit. A transient failure above leaves entries pending.
