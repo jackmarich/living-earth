@@ -1,0 +1,73 @@
+import type { Kind } from '../live/protocol'
+import { ALTITUDE_LEGEND, DEPTH_LEGEND } from '../layers/colors'
+import { fmtCount } from './format'
+
+const gradient = (stops: readonly (readonly [number, string])[]) => {
+  const lo = stops[0][0]
+  const hi = stops[stops.length - 1][0]
+  return `linear-gradient(90deg, ${stops.map(([v, c]) => `${c} ${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`).join(', ')})`
+}
+
+const SOON = ['Ships', 'Fires', 'Storms'] as const
+
+export function LayersPanel({
+  kinds,
+  counts,
+  onToggle,
+}: {
+  kinds: Kind[]
+  counts: Record<Kind, number>
+  onToggle: (kind: Kind) => void
+}) {
+  const on = (k: Kind) => kinds.includes(k)
+  return (
+    <section className="panel layers" aria-label="Layers">
+      <h2 className="label">Layers</h2>
+      <ul>
+        <li>
+          <button type="button" className="toggle" aria-pressed={on('aircraft')} onClick={() => onToggle('aircraft')}>
+            <span className="sw" aria-hidden="true" />
+            <span className="name">Flights</span>
+            <span className="num mono">{on('aircraft') ? fmtCount(counts.aircraft) : 'off'}</span>
+          </button>
+          {on('aircraft') && (
+            <div className="legend">
+              <div className="bar" style={{ background: gradient(ALTITUDE_LEGEND) }} />
+              <div className="ticks mono">
+                <span>0</span>
+                <span>20k</span>
+                <span>40k ft</span>
+              </div>
+            </div>
+          )}
+        </li>
+        <li>
+          <button type="button" className="toggle" aria-pressed={on('earthquake')} onClick={() => onToggle('earthquake')}>
+            <span className="sw" aria-hidden="true" />
+            <span className="name">Earthquakes</span>
+            <span className="num mono">{on('earthquake') ? fmtCount(counts.earthquake) : 'off'}</span>
+          </button>
+          {on('earthquake') && (
+            <div className="legend">
+              <div className="bar" style={{ background: gradient(DEPTH_LEGEND) }} />
+              <div className="ticks mono">
+                <span>0</span>
+                <span>350</span>
+                <span>700 km</span>
+              </div>
+            </div>
+          )}
+        </li>
+        {SOON.map((name) => (
+          <li key={name}>
+            <button type="button" className="toggle" disabled aria-pressed={false}>
+              <span className="sw" aria-hidden="true" />
+              <span className="name">{name}</span>
+              <span className="soon">soon</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

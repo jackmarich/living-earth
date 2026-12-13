@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
 import maplibregl, { type Map as MapLibreMap, type StyleSpecification } from 'maplibre-gl'
 import { MapboxOverlay } from '@deck.gl/mapbox'
-import type { LayersList } from '@deck.gl/core'
+import type { LayersList, PickingInfo } from '@deck.gl/core'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import style from './style.json'
 import './globe.css'
+import { INTERACTION_EVENTS } from './interaction'
 
 /** Auto-rotate speed, degrees of longitude per second. */
 export const ROTATE_DEG_PER_SEC = 3
@@ -17,16 +18,20 @@ export interface GlobeProps {
   initialView?: { center: [number, number]; zoom: number }
   /** Called once the map has loaded (e.g. to move the camera). */
   onLoad?: (map: MapLibreMap) => void
+  /** Click on the globe: the picked deck.gl object, or an empty info. */
+  onClick?: (info: PickingInfo) => void
 }
 
-// Any of these means the visitor has taken the controls: stop spinning for good.
-const INTERACTION_EVENTS = ['mousedown', 'touchstart', 'wheel', 'dragstart'] as const
 
-export function Globe({ layers, autoRotate = true, initialView, onLoad }: GlobeProps) {
+export function Globe({ layers, autoRotate = true, initialView, onLoad, onClick }: GlobeProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<MapboxOverlay | null>(null)
   // Captured once at mount; later prop changes don't re-create the map.
   const initRef = useRef({ autoRotate, initialView, onLoad, layers })
+  const clickRef = useRef(onClick)
+  useEffect(() => {
+    clickRef.current = onClick
+  }, [onClick])
 
   useEffect(() => {
     const container = containerRef.current
@@ -40,9 +45,17 @@ export function Globe({ layers, autoRotate = true, initialView, onLoad }: GlobeP
       // MapLibre's "globe" projection morphs to mercator from zoom ~10-12,
       // while deck.gl keeps drawing with its GlobeView. Stay globe-only.
       maxZoom: 9.5,
-      attributionControl: { compact: true },
+      // Expanded so the basemap credit is always readable.
+      attributionControl: { compact: false },
     })
-    const overlay = new MapboxOverlay({ interleaved: true, layers: init.layers })
+    const overlay = new MapboxOverlay({
+      interleaved: true,
+      layers: init.layers,
+      // Planes are ~13 px; a few px of slack makes them easy to hit.
+      pickingRadius: 6,
+      onClick: (info) => clickRef.current?.(info),
+      getCursor: ({ isHovering, isDragging }) => (isDragging ? 'grabbing' : isHovering ? 'pointer' : 'grab'),
+    })
     map.addControl(overlay)
     overlayRef.current = overlay
 
