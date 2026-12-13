@@ -91,9 +91,10 @@ async def seed(db_url: str, events: list[Event] = (), fetches: list[FetchRecord]
 
 
 async def test_entity_aircraft_with_track(db_url):
-    # inserted out of order, one older than the 30 min window
+    # inserted out of order; 1 h ago is inside the 2 h window, 3 h ago is not
     await seed(
-        db_url, [plane(60, 3.0), plane(600, 1.0), plane(300, 2.0), plane(3600, 0.0)]
+        db_url,
+        [plane(60, 3.0), plane(3600, 1.0), plane(300, 2.0), plane(3 * 3600, 0.0)],
     )
     app = make_app(db_url)
     app.state.live.apply(plane(60, 3.0))

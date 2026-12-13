@@ -6,7 +6,7 @@
  * Aircraft (altitude): warm amber near the ground through yellow and mint to
  * sky blue and periwinkle at cruise. Quakes (depth): crimson at the surface
  * through magenta to deep violet. The two families never share a hue, so a
- * ring and an arrow are never confused even where they overlap.
+ * ring and a plane are never confused even where they overlap.
  */
 
 export type RGB = [number, number, number]

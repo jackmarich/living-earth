@@ -13,7 +13,7 @@ from api.status import build_status
 
 router = APIRouter(prefix="/api")
 
-TRACK_WINDOW = timedelta(minutes=30)
+TRACK_WINDOW = timedelta(hours=2)
 HEALTH_TIMEOUT_S = 2.0
 
 _TRACK_SQL = """

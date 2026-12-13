@@ -54,6 +54,7 @@ Measured locally, not on production.
 
 - Flight data: [adsb.fi](https://adsb.fi). Open data for personal, non-commercial use.
 - Earthquake data courtesy of the U.S. Geological Survey.
+- Flight routes (origin and destination): [adsbdb](https://www.adsbdb.com), route data by David Taylor and Jim Mason. Looked up by the viewer's browser on click and never stored by this site, because the route data may not be copied into other databases. Routes are matched by callsign and can be wrong.
 
 Terms, limits and the sources that were rejected are in [`docs/data-sources.md`](docs/data-sources.md).
 

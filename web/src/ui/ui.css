@@ -508,6 +508,42 @@ a {
   text-decoration: underline;
 }
 
+/* --- route (origin -> destination) ------------------------------------- */
+.route {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.route-end {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.route-end:last-child {
+  text-align: right;
+}
+.route-end .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.route-code {
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+.route-arrow {
+  color: var(--dim);
+}
+.route-note {
+  margin: 6px 0 0;
+}
+.route-note a {
+  color: inherit;
+}
+
 /* --- attribution ------------------------------------------------------- */
 
 .attrib {

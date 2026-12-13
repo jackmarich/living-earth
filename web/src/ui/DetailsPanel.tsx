@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { LiveRow } from '../live/protocol'
 import { altitudeColor, depthColor } from '../layers/colors'
 import { DASH, fmtAgo, fmtFeet, fmtHeading, fmtKnots } from './format'
 import { icaoCountry } from './icaoCountry'
+import { fetchRoute, routeCallsign, routeFits, type Airport, type FlightRoute } from './route'
 
 export type Selection = { kind: 'aircraft' | 'earthquake'; id: string }
 
@@ -82,6 +83,57 @@ export function DetailsPanel({
   )
 }
 
+/** The clicked flight's route: undefined while loading, null when unknown. */
+function useRoute(callsign: string | null): FlightRoute | null | undefined {
+  const key = routeCallsign(callsign)
+  const [state, setState] = useState<{ key: string | null; route: FlightRoute | null | undefined }>({ key, route: undefined })
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    fetchRoute(key).then((route) => live && setState({ key, route }))
+    return () => {
+      live = false
+    }
+  }, [key])
+  if (!key) return null
+  return state.key === key ? state.route : undefined
+}
+
+function RouteEnd({ a, side }: { a: Airport; side: string }) {
+  const place = [a.city, a.country].filter(Boolean).join(', ')
+  return (
+    <div className="route-end" title={`${side}: ${a.name}${place ? ` (${place})` : ''}`}>
+      <span className="mono route-code">{a.code}</span>
+      <span className="dim small">{a.city ?? a.name}</span>
+    </div>
+  )
+}
+
+function RouteLine({ route, fits }: { route: FlightRoute | null | undefined; fits: boolean }) {
+  if (route === undefined) return <p className="dim small route-note">Looking up route…</p>
+  if (route === null) return <p className="dim small route-note">Route unknown</p>
+  if (!fits)
+    return (
+      <p className="dim small route-note">
+        Route unknown: the listed {route.origin.code}–{route.destination.code} route for this flight number doesn't match where
+        the plane is.
+      </p>
+    )
+  return (
+    <>
+      <div className="route" aria-label={`From ${route.origin.name} to ${route.destination.name}`}>
+        <RouteEnd a={route.origin} side="From" />
+        <span className="route-arrow" aria-hidden="true">→</span>
+        <RouteEnd a={route.destination} side="To" />
+      </div>
+      <p className="dim small route-note">
+        {route.airline ? `${route.airline} · ` : ''}scheduled route via{' '}
+        <a href="https://www.adsbdb.com" target="_blank" rel="noreferrer">adsbdb</a>
+      </p>
+    </>
+  )
+}
+
 function AircraftBody({
   id,
   live,
@@ -99,21 +151,26 @@ function AircraftBody({
   const callsign = (typeof src?.callsign === 'string' && src.callsign.trim()) || null
   const t = num(src?.t)
   const pts = details?.track.length ?? 0
+  const route = useRoute(callsign)
+  const lat = num(src?.lat)
+  const lon = num(src?.lon)
+  const fits = !route || lat == null || lon == null || routeFits(route, { lat, lon, headingDeg: num(src?.heading_deg) })
   return (
     <>
       <div className="title">
         <span className="swatch" style={{ background: rgb(altitudeColor(ground ? 0 : alt)) }} />
         <span className="mono big">{callsign ?? id.toUpperCase()}</span>
       </div>
+      {routeCallsign(callsign) && <RouteLine route={route} fits={fits} />}
       <dl className="kvs">
         <Row k="ICAO 24-bit" v={id.toUpperCase()} />
         <Row k="Registered in" v={icaoCountry(id) ?? DASH} />
         <Row k="Altitude" v={fmtFeet(alt, ground)} />
         <Row k="Ground speed" v={fmtKnots(num(src?.speed_ms))} />
         <Row k="Track" v={fmtHeading(num(src?.heading_deg))} />
-        <Row k="Position" v={coord(num(src?.lat), num(src?.lon))} />
+        <Row k="Position" v={coord(lat, lon)} />
         <Row k="Last report" v={t == null ? DASH : fmtAgo(nowSec - t)} />
-        <Row k="Track, 30 min" v={details ? `${pts} pts` : '…'} />
+        <Row k="Track, 2 h" v={details ? `${pts} pts` : '…'} />
       </dl>
       {!live && <p className="dim small">No longer in the live view.</p>}
       <a className="ext" href={`https://globe.adsb.fi/?icao=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">

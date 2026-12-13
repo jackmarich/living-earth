@@ -49,6 +49,13 @@ and stores positions for 7 days.
   on the feed page (it defers to the Feed Lifecycle Policy). 60 s polling is fine.
 - Auth: none.
 
+## adsbdb (flight routes, added 2026-12-13)
+
+- What: origin/destination airports and airline for a callsign. `GET https://api.adsbdb.com/v0/callsign/{CALLSIGN}` returns `response.flightroute.{airline,origin,destination}`; unknown callsigns return 404. CORS is open (`access-control-allow-origin: *`).
+- Terms: no API terms or stated rate limit. The README says the route data (by David Taylor, Edinburgh, and Jim Mason, Glasgow) "may not be copied, published, or incorporated into other databases" without permission.
+- How we use it: the browser calls adsbdb directly, only when a viewer clicks a plane, and keeps answers in memory for that page only. Nothing is stored or proxied by our server. The panel credits adsbdb and labels the route "scheduled", since routes are matched by callsign and can be wrong or out of date.
+- CSP: `connect-src` allows `https://api.adsbdb.com`.
+
 ## aisstream.io (ships, v2)
 
 - Docs: https://aisstream.io/documentation

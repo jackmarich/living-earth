@@ -22,14 +22,14 @@ function storeWith(ids: string[]) {
   }
   return s
 }
-const ext = { arrow: new MotionExtension({ nowMs: () => 0, orient: true }), ring: new MotionExtension({ nowMs: () => 0 }) }
+const ext = { plane: new MotionExtension({ nowMs: () => 0, orient: true }), ring: new MotionExtension({ nowMs: () => 0 }) }
 
 describe('aircraft layers', () => {
   it('main layer: data object is stable while the slot count is, and updateTriggers carry the version', () => {
     const store = storeWith(['a', 'b'])
     const motion = new AircraftMotion()
-    const l1 = aircraftMainLayer({ store, motion, extension: ext.arrow, version: 1, visible: true })
-    const l2 = aircraftMainLayer({ store, motion, extension: ext.arrow, version: 2, visible: true })
+    const l1 = aircraftMainLayer({ store, motion, extension: ext.plane, version: 1, visible: true })
+    const l2 = aircraftMainLayer({ store, motion, extension: ext.plane, version: 2, visible: true })
     expect(l1.id).toBe(AIRCRAFT_LAYER_ID)
     expect(l2.props.data).toBe(l1.props.data) // same length: no full data rebuild
     const triggers = l2.props.updateTriggers as Record<string, unknown>

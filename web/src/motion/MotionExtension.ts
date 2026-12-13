@@ -35,7 +35,7 @@
  * `orient: true` (IconLayer only) replaces the layer's `getAngle` with the
  * heading measured on screen: the shader projects the predicted point and a
  * point slightly ahead along the heading and rotates the icon to match, so
- * arrows point the right way at any bearing, pitch and position on the globe.
+ * planes point the right way at any bearing, pitch and position on the globe.
  *
  * Precision: GLSL floats are 32-bit, and epoch seconds (~1.8e9) as float32
  * have a resolution of 128 s. So times never reach the GPU as epoch values.
@@ -49,6 +49,7 @@
 import { LayerExtension } from '@deck.gl/core'
 import type { Accessor, DefaultProps, Layer, UpdateParameters } from '@deck.gl/core'
 import { EARTH_RADIUS_M, GLIDE_MS, MAX_PREDICT_SEC, MIN_SPEED_MS, type LonLat } from './predict'
+import { ORIENT_OFFSET_DEG } from './orient'
 
 export type MotionExtensionProps<DataT = unknown> = {
   /** Where the plane was drawn when its last real position arrived. Default: no glide. */
@@ -153,7 +154,7 @@ vec2 motion_position(vec2 lastReal) {
 `
 
 // Screen-space icon angle (degrees, counter-clockwise, 0 = icon points up)
-// for a plane at lonLat flying on headingDeg. Only used with orient: true.
+// for a plane at lonLat flying on headingDeg; see orient.ts for the offset. Only used with orient: true.
 const vsOrientDecl = glsl`\
 float motion_screenAngle(vec2 lonLat, float headingDeg) {
   if (headingDeg < 0.0) return 0.0;
@@ -165,7 +166,7 @@ float motion_screenAngle(vec2 lonLat, float headingDeg) {
   vec4 b = project_position_to_clipspace(vec3(ahead, 0.0), vec3(0.0), vec3(0.0));
   vec2 d = (b.xy / b.w - a.xy / a.w) * project.viewportSize;
   if (length(d) < 1e-6) return 0.0;
-  return degrees(atan(d.y, d.x)) + 90.0;
+  return degrees(atan(d.y, d.x)) + ${ORIENT_OFFSET_DEG.toFixed(1)};
 }
 `
 

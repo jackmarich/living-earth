@@ -7,6 +7,7 @@ import type { Kind } from '../live/protocol'
 import { MotionExtension } from '../motion/MotionExtension'
 import { AircraftMotion } from '../layers/aircraftMotion'
 import { AIRCRAFT_LAYER_ID, aircraftMainLayer, aircraftOverlays } from '../layers/aircraftLayer'
+import { selectedTrail } from '../layers/trail'
 import { QUAKE_LAYER_ID, quakeLayers } from '../layers/quakeLayer'
 import { Header } from '../ui/Header'
 import { LayersPanel } from '../ui/LayersPanel'
@@ -40,7 +41,7 @@ export function GlobePage() {
   )
   const extensions = useMemo(() => {
     const nowMs = () => client.serverNow() * 1000
-    return { arrow: new MotionExtension({ nowMs, orient: true }), ring: new MotionExtension({ nowMs }) }
+    return { plane: new MotionExtension({ nowMs, orient: true }), ring: new MotionExtension({ nowMs }) }
   }, [client])
 
   const [ageNow, setAgeNow] = useState(() => client.serverNow())
@@ -107,19 +108,15 @@ export function GlobePage() {
   const trackData = selection?.kind === 'aircraft' ? (entity.data as AircraftDetails | null)?.track : null
   const track = useMemo(() => {
     if (!trackData || acSelected == null) return null
-    const pts = trackData.map((p) => [p[0], p[1]] as [number, number])
-    const lon = ac.num.lon[acSelected]
-    const lat = ac.num.lat[acSelected]
-    if (Number.isFinite(lon) && Number.isFinite(lat)) pts.push([lon, lat])
-    return pts
-    // acVersion: re-append the newest real position when it changes.
+    return selectedTrail(trackData, motion.state(ac, acSelected), client.serverNow())
+    // acVersion / ageNow: re-extend the trail to where the plane is drawn now.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackData, acSelected, ac, acVersion])
+  }, [trackData, acSelected, ac, motion, client, acVersion, ageNow])
 
   // The 10k-instance layer depends on data and visibility only; a selection
   // change or track poll rebuilds just the small overlay layers.
   const acMain = useMemo(
-    () => aircraftMainLayer({ store: ac, motion, extension: extensions.arrow, version: acVersion, visible: showAc }),
+    () => aircraftMainLayer({ store: ac, motion, extension: extensions.plane, version: acVersion, visible: showAc }),
     [ac, motion, extensions, acVersion, showAc],
   )
   const acOverlays = useMemo(
@@ -137,7 +134,7 @@ export function GlobePage() {
     () => quakeLayers({ store: eq, version: eqVersion, visible: showEq, nowSec: ageNow, selectedSlot: eqSelected }),
     [eq, eqVersion, showEq, ageNow, eqSelected],
   )
-  // Quakes under planes: rings are big and translucent, arrows are small.
+  // Quakes under planes: rings are big and translucent, planes are small.
   const layers = useMemo(() => [...eqLayers, ...acLayers], [eqLayers, acLayers])
 
   const toggle = useCallback((k: Kind) => {
