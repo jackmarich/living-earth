@@ -95,7 +95,14 @@ def test_status_without_postgres_still_returns_redis_fields(app):
             )
             await r.hset(
                 "health:adsbfi",
-                mapping={"tiles": 40, "fetched_last_10min": 9, "median_age_s": 123.5},
+                mapping={
+                    "tiles": 40,
+                    "fetched_last_10min": 9,
+                    "median_age_s": 123.5,
+                    "demand_rps": 0.8031,
+                    "budget_rps": 0.85,
+                    "stretch": 1.4,
+                },
             )
 
         c.portal.call(seed)  # type: ignore[union-attr]
@@ -109,6 +116,9 @@ def test_status_without_postgres_still_returns_redis_fields(app):
         "tiles": 40,
         "fetched_last_10min": 9,
         "median_age_s": 123.5,
+        "demand_rps": 0.8031,
+        "budget_rps": 0.85,
+        "stretch": 1.4,
     }
     feeds = {f["source"]: f for f in b["feeds"]}
     assert feeds["usgs"]["last_ok_at"] == "2026-12-12T00:00:00+00:00"

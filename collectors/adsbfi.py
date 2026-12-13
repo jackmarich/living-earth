@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -148,11 +150,40 @@ async def _restore_scheduler(scheduler: TileScheduler, redis: Any) -> None:
             continue  # skip a corrupt entry
 
 
-def make_fetch(client: httpx.AsyncClient, redis: Any) -> Callable[[], Awaitable[list[Event]]]:
+class Spacing:
+    """Guarantees request *starts* are at least `spacing` seconds apart."""
+
+    def __init__(
+        self,
+        spacing: float,
+        sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.spacing = spacing
+        self._sleep = sleep
+        self._clock = clock
+        self._last: float | None = None
+
+    async def wait(self) -> None:
+        if self._last is not None:
+            wait = self._last + self.spacing - self._clock()
+            if wait > 0:
+                await self._sleep(wait)
+        self._last = self._clock()
+
+
+def make_fetch(
+    client: httpx.AsyncClient,
+    redis: Any,
+    *,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> Callable[[], Awaitable[list[Event]]]:
     """One poll = one tile: the most overdue one. Coverage goes to `health:adsbfi`,
     per-tile state to `tiles:adsbfi` so a restart doesn't begin a blind sweep."""
     scheduler = TileScheduler(make_tiles())
     seen = LatestSeen()
+    spacing = Spacing(REQUEST_SPACING_S, sleep, clock)
     restored = False
 
     async def fetch() -> list[Event]:
@@ -161,6 +192,7 @@ def make_fetch(client: httpx.AsyncClient, redis: Any) -> Callable[[], Awaitable[
             restored = True
             await _restore_scheduler(scheduler, redis)
         tile = scheduler.next_tile(utcnow())
+        await spacing.wait()  # the hard 1 req/1.1 s limit, by request start
         try:
             events = await fetch_tile(client, tile)
         except UpstreamError:
@@ -171,7 +203,7 @@ def make_fetch(client: httpx.AsyncClient, redis: Any) -> Callable[[], Awaitable[
         try:
             await redis.hset(TILE_STATE_KEY, tile.id, f"{now.timestamp():.0f},{len(events)}")
             cov = scheduler.coverage(now)
-            await redis.hset(HEALTH_KEY, mapping={k: str(v) for k, v in cov.items()})
+            await redis.hset(HEALTH_KEY, mapping={k: str(v) for k, v in cov.items() if v is not None})
         except Exception:
             log.exception("adsbfi could not write tile state")
         return [e for e in events if seen.is_newer(e)]

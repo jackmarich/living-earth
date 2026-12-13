@@ -42,11 +42,15 @@ async def run_polling(
     redis: Any,
     stop: asyncio.Event,
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
+    """Poll `fetch` forever. On success the cadence is fixed-rate: `interval` is
+    measured start to start, so request latency doesn't slow the loop down. On
+    failure, back off exponentially (measured from the end of the attempt)."""
     failures = 0
     health_key = f"health:{source}"
     while not stop.is_set():
-        started = time.monotonic()
+        started = clock()
         events: list[Event] = []
         cause = "ok"
         detail = ""
@@ -68,7 +72,7 @@ async def run_polling(
             cause=cause,  # type: ignore[arg-type]
             detail=detail,
             n_events=len(events) if ok else 0,
-            duration_ms=int((time.monotonic() - started) * 1000),
+            duration_ms=int((clock() - started) * 1000),
             lag_s=median_lag_s(events) if ok else None,
         )
         try:
@@ -84,7 +88,7 @@ async def run_polling(
 
         if ok:
             failures = 0
-            delay = interval()
+            delay = max(0.0, interval() - (clock() - started))
         else:
             failures += 1
             delay = min(interval() * 2 ** min(failures, 16), MAX_BACKOFF_S)

@@ -99,7 +99,8 @@ async def test_backoff_doubles_and_caps(redis):
 
 async def test_success_resets_backoff_and_sleeps_interval(redis):
     sleeps = await run(redis, [UpstreamError("x"), events(1), events(1)])
-    assert sleeps == [120, 60]
+    assert sleeps[0] == 120
+    assert 59 < sleeps[1] <= 60  # fixed rate: minus the (tiny) time the poll took
 
 
 async def test_health_hash_updated(redis):
@@ -144,3 +145,35 @@ async def test_backoff_survives_very_long_outage(redis):
     assert len(sleeps) == 1100
     assert sleeps[:4] == [120, 240, 480, 600]
     assert set(sleeps[3:]) == {600}
+
+
+async def test_fixed_rate_cadence_subtracts_request_time(redis):
+    """The interval is start-to-start: a 0.4 s request leaves 0.7 s of a 1.1 s cadence."""
+    stop = asyncio.Event()
+    clock = [100.0]
+    durations = iter([0.4, 2.0, 0.0])
+    sleeps: list[float] = []
+
+    async def fetch():
+        clock[0] += next(durations)
+        if len(sleeps) == 2:
+            stop.set()
+        return events(1)
+
+    async def fake_sleep(s):
+        sleeps.append(round(s, 6))
+        clock[0] += s
+
+    await asyncio.wait_for(
+        run_polling(
+            source="usgs",
+            fetch=fetch,
+            interval=lambda: 1.1,
+            redis=redis,
+            stop=stop,
+            sleep=fake_sleep,
+            clock=lambda: clock[0],
+        ),
+        timeout=5,
+    )
+    assert sleeps == [0.7, 0.0]

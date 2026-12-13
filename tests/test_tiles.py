@@ -5,7 +5,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from collectors.tiles import RADIUS_KM, Tile, TileScheduler, due_interval_s, make_tiles
+from collectors.tiles import (
+    BUDGET_RPS,
+    RADIUS_KM,
+    Tile,
+    TileScheduler,
+    demand_rps,
+    due_interval_s,
+    make_tiles,
+)
 
 T0 = datetime(2026, 12, 12, tzinfo=UTC)
 
@@ -57,7 +65,7 @@ def test_tile_ids_unique():
 
 
 @pytest.mark.parametrize(
-    "count,expected", [(0, 1800), (1, 600), (9, 600), (10, 300), (49, 300), (50, 120)]
+    "count,expected", [(0, 3600), (1, 450), (9, 450), (10, 300), (49, 300), (50, 150)]
 )
 def test_due_intervals(count, expected):
     assert due_interval_s(count) == expected
@@ -99,7 +107,7 @@ def test_never_fetched_outranked_by_busy_tile_3x_overdue():
     s.record("b", T0, 80)
     now = T0 + timedelta(
         seconds=360
-    )  # 3 x 120 s; the unknown tile scores 2160/1800 = 1.2
+    )  # 2.4 x 150 s; the unknown tile scores 3960/3600 = 1.1
     assert s.next_tile(now).id == "b"
 
 
@@ -112,8 +120,8 @@ def test_busy_before_quiet():
 
 def test_overdue_ratio_beats_age():
     s = TileScheduler(TILES[:2], start=T0)
-    s.record("a", T0, 0)  # 1800 s interval, 1000 s old: 0.56
-    s.record("b", T0 + timedelta(seconds=500), 80)  # 120 s interval, 500 s old: 4.2
+    s.record("a", T0, 0)  # 3600 s interval, 1000 s old: 0.28
+    s.record("b", T0 + timedelta(seconds=500), 80)  # 150 s interval, 500 s old: 3.3
     assert s.next_tile(T0 + timedelta(seconds=1000)).id == "b"
 
 
@@ -133,15 +141,64 @@ def test_failure_moves_on_but_keeps_count():
     s.record("b", T0 + timedelta(seconds=110), 0)
     assert (
         s.next_tile(T0 + timedelta(seconds=230)).id == "a"
-    )  # a kept its busy 120 s interval
+    )  # a kept its busy 150 s interval
 
 
 def test_coverage_counts():
     s = TileScheduler(TILES, start=T0)
-    assert s.coverage(T0) == {"tiles": 3, "fetched_last_10min": 0, "median_age_s": 0.0}
+    cov = s.coverage(T0)
+    assert {k: cov[k] for k in ("tiles", "fetched_last_10min", "median_age_s")} == {
+        "tiles": 3,
+        "fetched_last_10min": 0,
+        "median_age_s": 0.0,
+    }
     s.record("a", T0 - timedelta(seconds=1000), 1)
     s.record("b", T0 - timedelta(seconds=100), 1)
     cov = s.coverage(T0)
     assert cov["tiles"] == 3
     assert cov["fetched_last_10min"] == 1
     assert cov["median_age_s"] == 550.0
+
+
+# The dev run's tile mix (see the final fix report): 43 tiles with >= 50 aircraft,
+# 37 with 10-49, 45 with 1-9, the rest of the 1,180 empty.
+DEV_MIX = [80] * 43 + [20] * 37 + [5] * 45
+
+
+def test_steady_state_demand_fits_the_request_budget():
+    n_tiles = len(make_tiles())
+    counts = DEV_MIX + [0] * (n_tiles - len(DEV_MIX))
+    demand = demand_rps(counts)
+    # 43/150 + 37/300 + 45/450 + 1055/3600 = 0.803 req/s
+    assert demand == pytest.approx(0.803, abs=0.002)
+    assert demand <= BUDGET_RPS == 0.85
+    assert BUDGET_RPS < 1 / 1.1  # what a 1.1 s fixed-rate cadence can deliver
+
+
+def test_sparse_tiles_refresh_well_inside_the_aircraft_expiry():
+    from api.live_state import AIRCRAFT_TTL_S
+
+    assert due_interval_s(1) <= AIRCRAFT_TTL_S / 2
+
+
+def test_never_fetched_tile_is_due_like_an_empty_one():
+    s = TileScheduler(TILES[:1], start=T0)
+    assert s.next_score(T0) == pytest.approx(1.0)
+
+
+def test_coverage_reports_demand_and_stretch():
+    s = TileScheduler(TILES, start=T0)
+    s.record("a", T0, 80)
+    s.record("b", T0, 5)
+    cov = s.coverage(T0)
+    assert cov["demand_rps"] == pytest.approx(1 / 150 + 1 / 450 + 1 / 3600, abs=1e-4)
+    assert cov["budget_rps"] == BUDGET_RPS
+    assert cov["stretch"] is None  # no picks yet
+    # Picking tiles 2x overdue: intervals are being stretched 2x.
+    s.record("a", T0 - timedelta(seconds=300), 80)
+    t = T0
+    for _ in range(3):
+        tile = s.next_tile(t)
+        s.record(tile.id, t, 80)
+        s.record("a", t - timedelta(seconds=300), 80)
+    assert s.coverage(t)["stretch"] == pytest.approx(2.0)

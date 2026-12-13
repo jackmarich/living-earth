@@ -1,3 +1,4 @@
+import itertools
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -305,3 +306,30 @@ async def test_collector_ignores_corrupt_saved_state():
     )
     async with httpx.AsyncClient() as c:
         assert len(await make_fetch(c, redis)()) == len(DOC["ac"]) - 1
+
+
+@respx.mock
+async def test_requests_start_at_least_the_spacing_apart():
+    """Even if the caller polls back to back, request starts are >= 1.1 s apart."""
+    clock = [0.0]
+    starts: list[float] = []
+
+    def record(request):
+        starts.append(clock[0])
+        clock[0] += 0.3  # request latency
+        return httpx.Response(200, json=DOC)
+
+    async def fake_sleep(s):
+        clock[0] += s
+
+    respx.get(url__regex=r"https://opendata\.adsb\.fi/api/v3/.*").mock(
+        side_effect=record
+    )
+    async with httpx.AsyncClient() as c:
+        fetch = make_fetch(
+            c, fakeredis.aioredis.FakeRedis(), sleep=fake_sleep, clock=lambda: clock[0]
+        )
+        for _ in range(4):
+            await fetch()
+    gaps = [b - a for a, b in itertools.pairwise(starts)]
+    assert len(gaps) == 3 and all(g >= 1.1 - 1e-9 for g in gaps)

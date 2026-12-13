@@ -135,6 +135,11 @@ async def build_status(redis: Any, db: Db, started_at: float) -> dict[str, Any]:
             "tiles": _num(cov.get("tiles"), int),
             "fetched_last_10min": _num(cov.get("fetched_last_10min"), int),
             "median_age_s": _num(cov.get("median_age_s"), float),
+            # Scheduler load: demand vs budget in req/s, and how far intervals
+            # are stretched (median overdue factor of recent picks; > 1 = behind).
+            "demand_rps": _num(cov.get("demand_rps"), float),
+            "budget_rps": _num(cov.get("budget_rps"), float),
+            "stretch": _num(cov.get("stretch"), float),
         },
         "feeds": feeds,
     }

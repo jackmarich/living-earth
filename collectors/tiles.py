@@ -4,11 +4,19 @@ adsb.fi's public endpoint only answers radius queries (max 250 NM) at one
 request per second, so we cover the world with a hexagonal-style grid of
 circles and spend each request on the tile most overdue for a refresh. Busy
 airspace is due often; empty ocean is due rarely.
+
+Budget: requests start at most once per 1.1 s (0.91 req/s). The due intervals
+are tiered so the steady-state demand, sum(1 / interval) over all tiles, stays
+under BUDGET_RPS for a realistic mix; see test_steady_state_demand_fits_the_request_budget.
+When demand exceeds what we can fetch, every interval stretches by the same
+factor; `stretch` in the coverage report measures it.
 """
 
 from __future__ import annotations
 
 import math
+from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from statistics import median
@@ -65,20 +73,36 @@ def make_tiles(lat_min: float = -60.0, lat_max: float = 75.0) -> list[Tile]:
 
 
 def due_interval_s(count: int) -> float:
-    """How often a tile should be refreshed, given how many aircraft it held."""
+    """How often a tile should be refreshed, given how many aircraft it held.
+
+    Sparse tiles (1-9 aircraft) stay well inside the 900 s aircraft expiry, so
+    lone oceanic flights don't blink out; empty tiles are checked hourly.
+    """
     if count >= 50:
-        return 120.0
+        return 150.0
     if count >= 10:
         return 300.0
     if count >= 1:
-        return 600.0
-    return 1800.0
+        return 450.0
+    return 3600.0
+
+
+# Target steady-state request rate: below the 1 / 1.1 s = 0.91 req/s cadence,
+# leaving headroom for failures and slow responses.
+BUDGET_RPS = 0.85
+_PICKS_KEPT = 100
+
+
+def demand_rps(counts: Iterable[int]) -> float:
+    """Requests per second needed to refresh every tile on its due interval."""
+    return sum(1.0 / due_interval_s(c) for c in counts)
 
 
 # A never-fetched tile is treated as last fetched this long before startup, with
-# no aircraft: it becomes due about as fast as an empty tile, so tiles known to
-# be busy (restored from Redis) outrank it and refreshes interleave with the sweep.
-UNKNOWN_AGE_S = 1800.0
+# no aircraft: it is due at once, like an empty tile one interval old, so tiles
+# known to be busy (restored from Redis) outrank it and refreshes interleave
+# with the sweep.
+UNKNOWN_AGE_S = due_interval_s(0)
 # On a first-ever start, tiles nearest this latitude (busy northern mid-latitudes)
 # go first among equals.
 PRIORITY_LAT = 40.0
@@ -93,15 +117,28 @@ class TileScheduler:
         self._unknown_at = (start or utcnow()) - timedelta(seconds=UNKNOWN_AGE_S)
         self._fetched_at: dict[str, datetime] = {}
         self._counts: dict[str, int] = {}
+        # Overdue factor (age / due interval) of recently picked tiles.
+        self._picked: deque[float] = deque(maxlen=_PICKS_KEPT)
+
+    def _score(self, tile: Tile, now: datetime) -> float:
+        fetched = self._fetched_at.get(tile.id, self._unknown_at)
+        count = self._counts.get(tile.id, 0)
+        return (now - fetched).total_seconds() / due_interval_s(count)
+
+    def _best(self, now: datetime) -> tuple[Tile, float]:
+        def key(tile: Tile) -> tuple[float, float, str]:
+            return (-self._score(tile, now), abs(tile.lat - PRIORITY_LAT), tile.id)
+
+        tile = min(self._tiles, key=key)
+        return tile, self._score(tile, now)
+
+    def next_score(self, now: datetime) -> float:
+        return self._best(now)[1]
 
     def next_tile(self, now: datetime) -> Tile:
-        def key(tile: Tile) -> tuple[float, float, str]:
-            fetched = self._fetched_at.get(tile.id, self._unknown_at)
-            count = self._counts.get(tile.id, 0)
-            score = (now - fetched).total_seconds() / due_interval_s(count)
-            return (-score, abs(tile.lat - PRIORITY_LAT), tile.id)
-
-        return min(self._tiles, key=key)
+        tile, score = self._best(now)
+        self._picked.append(score)
+        return tile
 
     def restore(self, tile_id: str, fetched_at: datetime, count: int) -> bool:
         """Load saved state for one tile; False if the tile is not in this grid."""
@@ -118,10 +155,17 @@ class TileScheduler:
         """Count a failed attempt as a visit so one bad tile can't hog the budget."""
         self.record(tile_id, now, self._counts.get(tile_id, 0))
 
-    def coverage(self, now: datetime) -> dict[str, float | int]:
+    def coverage(self, now: datetime) -> dict[str, float | int | None]:
+        """Coverage plus load. `stretch` is the median overdue factor of recent
+        picks: <= 1 means tiles are fetched on time, 2 means every interval is
+        running twice as long as planned (demand above what we can fetch)."""
         ages = [(now - t).total_seconds() for t in self._fetched_at.values()]
+        counts = (self._counts.get(t.id, 0) for t in self._tiles)
         return {
             "tiles": len(self._tiles),
             "fetched_last_10min": sum(1 for a in ages if a <= _RECENT_S),
             "median_age_s": float(median(ages)) if ages else 0.0,
+            "demand_rps": round(demand_rps(counts), 4),
+            "budget_rps": BUDGET_RPS,
+            "stretch": round(median(self._picked), 3) if self._picked else None,
         }
