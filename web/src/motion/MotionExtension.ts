@@ -8,16 +8,34 @@
  * layer's `instancePositions`, so drawing, globe occlusion and GPU picking all
  * use the predicted spot. Nothing is recomputed on the CPU per frame.
  *
- * Usage (Task 11):
- *   new ScatterplotLayer<Plane, MotionExtensionProps<Plane>>({
+ * Usage (aircraftLayer.ts is the real one):
+ *   new IconLayer<Plane, MotionExtensionProps<Plane>>({
  *     data, getPosition: p => [p.lon, p.lat],
  *     getGlideFrom: p => p.glideFrom, getSpeed: p => p.speedMs,
  *     getHeading: p => p.headingDeg, getObservedAt: p => p.t,
  *     getGlideStart: p => p.glideStartSec,
- *     extensions: [new MotionExtension()],
+ *     extensions: [new MotionExtension({ nowMs: () => client.serverNow() * 1000, orient: true })],
  *   })
  * Times are epoch SECONDS (as on the wire). The map must repaint every frame
- * for the motion to animate (<Globe> does this).
+ * for the motion to animate (<Globe> does this). `nowMs` must be the same
+ * clock the glide state was computed with (the server clock, `serverNow()`).
+ *
+ * THE GLIDE RULE (callers must follow it, or planes jump):
+ *   - On an update of an existing plane (delta, `prev` row known):
+ *       glideFrom  = motionPosition(prev state incl. its own glide, serverNow())
+ *       glideStart = serverNow()
+ *     i.e. glide from exactly where the plane is drawn right now.
+ *   - `prev === null` (a new entity, or a slot reused by another entity):
+ *     reset fully, no glide (glideStart = NaN -> "glide ended long ago").
+ *   - Changes that came from a SNAPSHOT (connect, reconnect, resync): skip the
+ *     glide and place the plane directly at its new prediction. The old drawn
+ *     position may be minutes stale, and a long glide would look like a streak.
+ * `aircraftMotion.ts` implements this; it is unit-tested there.
+ *
+ * `orient: true` (IconLayer only) replaces the layer's `getAngle` with the
+ * heading measured on screen: the shader projects the predicted point and a
+ * point slightly ahead along the heading and rotates the icon to match, so
+ * arrows point the right way at any bearing, pitch and position on the globe.
  *
  * Precision: GLSL floats are 32-bit, and epoch seconds (~1.8e9) as float32
  * have a resolution of 128 s. So times never reach the GPU as epoch values.
@@ -30,7 +48,7 @@
  */
 import { LayerExtension } from '@deck.gl/core'
 import type { Accessor, DefaultProps, Layer, UpdateParameters } from '@deck.gl/core'
-import { EARTH_RADIUS_M, GLIDE_MS, MIN_SPEED_MS, type LonLat } from './predict'
+import { EARTH_RADIUS_M, GLIDE_MS, MAX_PREDICT_SEC, MIN_SPEED_MS, type LonLat } from './predict'
 
 export type MotionExtensionProps<DataT = unknown> = {
   /** Where the plane was drawn when its last real position arrived. Default: no glide. */
@@ -78,7 +96,7 @@ const motionModule = {
 } as const
 
 // Mirrors predict.ts line for line. Keep them in sync.
-const vsDecl = glsl`\
+export const MOTION_VS_DECL = glsl`\
 in vec2 instanceMotionGlideFrom;
 in float instanceMotionSpeed;
 in float instanceMotionHeading;   // < 0 means unknown
@@ -88,6 +106,7 @@ in float instanceMotionGlideStart; // seconds since motionClock.epochSec
 const float MOTION_EARTH_RADIUS_M = ${EARTH_RADIUS_M.toFixed(1)};
 const float MOTION_MIN_SPEED_MS = ${MIN_SPEED_MS.toFixed(1)};
 const float MOTION_GLIDE_SEC = ${glideSec};
+const float MOTION_MAX_PREDICT_SEC = ${MAX_PREDICT_SEC.toFixed(1)};
 const float MOTION_DEG = 0.017453292519943295;
 
 float motion_normalizeLon(float lon) {
@@ -96,7 +115,7 @@ float motion_normalizeLon(float lon) {
 
 vec2 motion_predict(vec2 p, float speedMs, float headingDeg, float dtSec) {
   if (headingDeg < 0.0 || speedMs < MOTION_MIN_SPEED_MS) return p;
-  float delta = speedMs * dtSec / MOTION_EARTH_RADIUS_M;
+  float delta = speedMs * min(dtSec, MOTION_MAX_PREDICT_SEC) / MOTION_EARTH_RADIUS_M;
   if (!(delta > 0.0)) return p;
   float phi = p.y * MOTION_DEG;
   float theta = headingDeg * MOTION_DEG;
@@ -133,6 +152,23 @@ vec2 motion_position(vec2 lastReal) {
 }
 `
 
+// Screen-space icon angle (degrees, counter-clockwise, 0 = icon points up)
+// for a plane at lonLat flying on headingDeg. Only used with orient: true.
+const vsOrientDecl = glsl`\
+float motion_screenAngle(vec2 lonLat, float headingDeg) {
+  if (headingDeg < 0.0) return 0.0;
+  float h = headingDeg * MOTION_DEG;
+  // ~1 km ahead in degrees; small enough to stay on the visible side.
+  float step = 0.01;
+  vec2 ahead = lonLat + vec2(sin(h) * step / max(cos(lonLat.y * MOTION_DEG), 0.01), cos(h) * step);
+  vec4 a = project_position_to_clipspace(vec3(lonLat, 0.0), vec3(0.0), vec3(0.0));
+  vec4 b = project_position_to_clipspace(vec3(ahead, 0.0), vec3(0.0), vec3(0.0));
+  vec2 d = (b.xy / b.w - a.xy / a.w) * project.viewportSize;
+  if (length(d) < 1e-6) return 0.0;
+  return degrees(atan(d.y, d.x)) + 90.0;
+}
+`
+
 // Vertex attributes are read-only, so we shadow the layer's position
 // attributes with locals of the same name at the top of main() (GLSL ES 3.00
 // lets a local hide a global). motion_predicted is computed first, while
@@ -144,26 +180,54 @@ vec3 motion_predicted = vec3(motion_position(instancePositions.xy), instancePosi
 vec3 instancePositions = motion_predicted;
 vec3 instancePositions64Low = vec3(0.0);
 `
+const vsMainStartOrient = glsl`\
+float instanceAngles = motion_screenAngle(motion_predicted.xy, instanceMotionHeading);
+`
 
-function normalizeHeading(h: number | null | undefined): number {
-  if (h == null || !Number.isFinite(h)) return -1
-  return ((h % 360) + 360) % 360
+/** Far enough from any real time to mean "never" on the float32 GPU clock. */
+const FAR_SEC = 1e9
+
+/**
+ * The CPU-side attribute transforms (exported for tests). Non-finite values
+ * get the same meaning as in predict.ts: heading -> -1 (stationary), speed ->
+ * 0 (stationary), observedAt -> far future (now - observedAt <= 0: no
+ * prediction), glideStart -> far past (no glide).
+ */
+export function motionTransforms(clock: { readonly epochSec: number }) {
+  return {
+    heading: (h: number | null | undefined) =>
+      h == null || !Number.isFinite(h) ? -1 : ((h % 360) + 360) % 360,
+    speed: (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? 0 : v),
+    observedAt: (t: number) => (Number.isFinite(t) ? t - clock.epochSec : FAR_SEC),
+    glideStart: (t: number) => (Number.isFinite(t) ? t - clock.epochSec : -FAR_SEC),
+  }
 }
 
-function normalizeSpeed(v: number | null | undefined): number {
-  return v == null || !Number.isFinite(v) ? 0 : v
+export interface MotionExtensionOptions {
+  /** Clock for the `now` uniform, epoch ms. Default `Date.now`. Use the server clock. */
+  nowMs?: () => number
+  /** IconLayer only: rotate icons to the on-screen heading (overrides getAngle). */
+  orient?: boolean
 }
 
 type MotionLayer = Layer<MotionExtensionProps & { data: unknown }>
 
-export class MotionExtension extends LayerExtension {
+export class MotionExtension extends LayerExtension<MotionExtensionOptions> {
   static defaultProps = defaultProps
   static extensionName = 'MotionExtension'
 
-  getShaders(this: MotionLayer) {
+  constructor(opts: MotionExtensionOptions = {}) {
+    super(opts)
+  }
+
+  getShaders(this: MotionLayer, extension: MotionExtension) {
+    const orient = Boolean(extension.opts.orient)
     return {
       modules: [motionModule],
-      inject: { 'vs:#decl': vsDecl, 'vs:#main-start': vsMainStart },
+      inject: {
+        'vs:#decl': MOTION_VS_DECL + (orient ? vsOrientDecl : ''),
+        'vs:#main-start': vsMainStart + (orient ? vsMainStartOrient : ''),
+      },
     }
   }
 
@@ -172,15 +236,13 @@ export class MotionExtension extends LayerExtension {
     if (!attributeManager) return
     const clock: MotionClock = { epochSec: Math.floor(Date.now() / 1000) }
     this.setState({ motionClock: clock })
-    const relative = (t: number) => t - clock.epochSec
-    // A missing glide start means "no glide": put it far in the past.
-    const relativeGlide = (t: number) => (Number.isFinite(t) ? t - clock.epochSec : -1e9)
+    const tf = motionTransforms(clock) // reads clock.epochSec per call (rebases)
     attributeManager.addInstanced({
       instanceMotionGlideFrom: { size: 2, accessor: 'getGlideFrom' },
-      instanceMotionSpeed: { size: 1, accessor: 'getSpeed', transform: normalizeSpeed },
-      instanceMotionHeading: { size: 1, accessor: 'getHeading', transform: normalizeHeading },
-      instanceMotionObservedAt: { size: 1, accessor: 'getObservedAt', transform: relative },
-      instanceMotionGlideStart: { size: 1, accessor: 'getGlideStart', transform: relativeGlide },
+      instanceMotionSpeed: { size: 1, accessor: 'getSpeed', transform: tf.speed },
+      instanceMotionHeading: { size: 1, accessor: 'getHeading', transform: tf.heading },
+      instanceMotionObservedAt: { size: 1, accessor: 'getObservedAt', transform: tf.observedAt },
+      instanceMotionGlideStart: { size: 1, accessor: 'getGlideStart', transform: tf.glideStart },
     })
   }
 
@@ -196,10 +258,10 @@ export class MotionExtension extends LayerExtension {
     attributeManager?.invalidate('getGlideStart')
   }
 
-  draw(this: MotionLayer) {
+  draw(this: MotionLayer, _params: unknown, extension: MotionExtension) {
     const clock = this.state.motionClock as MotionClock | undefined
     if (!clock) return
-    const nowMs = this.props.motionNowMs ?? Date.now()
+    const nowMs = this.props.motionNowMs ?? (extension.opts.nowMs ?? Date.now)()
     this.setShaderModuleProps({ motion: { now: nowMs / 1000 - clock.epochSec } })
   }
 }

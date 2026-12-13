@@ -2,6 +2,22 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { LiveClient, type LiveView } from './LiveClient'
 import type { Kind } from './protocol'
 
+const subscribers = new WeakMap<LiveClient, (cb: () => void) => () => void>()
+
+/**
+ * A stable `subscribe` per client for useSyncExternalStore. An inline arrow
+ * would be a new function every render, making React unsubscribe and
+ * resubscribe on each one.
+ */
+export function subscribeFor(client: LiveClient): (cb: () => void) => () => void {
+  let fn = subscribers.get(client)
+  if (!fn) {
+    fn = (cb) => client.subscribe(() => cb())
+    subscribers.set(client, fn)
+  }
+  return fn
+}
+
 /**
  * Connects to the live feed for `kinds` while the calling component is mounted.
  *
@@ -22,9 +38,6 @@ export function useLive(kinds: Kind[]): LiveView & { client: LiveClient; layers:
     return () => client.stop()
   }, [client])
 
-  const view = useSyncExternalStore(
-    (cb) => client.subscribe(() => cb()),
-    () => client.view,
-  )
+  const view = useSyncExternalStore(subscribeFor(client), () => client.view)
   return { ...view, client, layers: client.layers }
 }

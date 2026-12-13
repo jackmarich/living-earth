@@ -67,6 +67,16 @@ export const RESYNC_AFTER_HIDDEN_MS = 30_000
 export const SILENCE_RECONNECT_MS = 45_000
 const WATCHDOG_MS = 5000
 const OFFSET_ALPHA = 0.2
+/**
+ * Transit delay only ever makes `server_time - local` smaller, so once seeded
+ * a sample this far below the estimate is a delayed message, not a clock change.
+ */
+export const OFFSET_REJECT_BELOW_MS = 2000
+/**
+ * ...unless it keeps happening: after this many rejections in a row the local
+ * clock really jumped (e.g. an NTP step), so reseed from the best of them.
+ */
+const OFFSET_RESEED_AFTER = 10
 const OPEN = 1
 
 function defaultUrl(): string {
@@ -98,6 +108,13 @@ export class LiveClient {
   /** server_time - local clock, in ms (smoothed). Add to local time to get server time. */
   serverOffsetMs = 0
 
+  /**
+   * True from (re)connect, `resync` or `setKinds` until the next snapshot.
+   * Deltas received meanwhile are dropped: they patch a state we are about
+   * to replace, or belong to the old set of kinds.
+   */
+  awaitingSnapshot = true
+
   private kinds: Kind[]
   private url?: string
   private createSocket: (url: string) => SocketLike
@@ -113,6 +130,7 @@ export class LiveClient {
   private lastMessageAt = 0
   private hiddenAt: number | null = null
   private haveOffset = false
+  private rejectedOffsets: number[] = []
   private listeners = new Set<(changes: LiveChange[]) => void>()
 
   constructor(opts: LiveClientOptions) {
@@ -142,6 +160,7 @@ export class LiveClient {
     if (next.join() === this.kinds.join()) return
     this.kinds = next
     // The server answers with a fresh snapshot of just these kinds.
+    this.awaitingSnapshot = true
     this.sendLayers()
   }
 
@@ -175,6 +194,7 @@ export class LiveClient {
     if (!this.running) return
     const ws = this.createSocket(this.url ?? defaultUrl())
     this.ws = ws
+    this.awaitingSnapshot = true
     this.lastMessageAt = this.now() // a connecting socket gets the full silence window
     ws.onopen = () => {
       if (ws !== this.ws) return
@@ -242,7 +262,10 @@ export class LiveClient {
     if (!this.running || !this.ws) return // a reconnect is already pending: fresh snapshot is coming
     // Background timers are throttled, so the watchdog may not have noticed a dead socket.
     if (this.now() - this.lastMessageAt >= SILENCE_RECONNECT_MS) this.forceReconnect()
-    else if (hiddenFor > RESYNC_AFTER_HIDDEN_MS) this.send({ t: 'resync' })
+    else if (hiddenFor > RESYNC_AFTER_HIDDEN_MS) {
+      this.awaitingSnapshot = true
+      this.send({ t: 'resync' })
+    }
   }
 
   // -- messages -----------------------------------------------------------
@@ -259,12 +282,18 @@ export class LiveClient {
     const local = this.now()
     this.lastMessageAt = local
     this.attempt = 0
-    if (typeof msg.server_time === 'number') this.updateOffset(msg.server_time * 1000 - local)
+    // Hidden tabs have throttled timers and late message delivery: skewed samples.
+    if (typeof msg.server_time === 'number' && Number.isFinite(msg.server_time) && !this.visibility?.hidden()) {
+      this.updateOffset(msg.server_time * 1000 - local)
+    }
 
     let changes: LiveChange[] = []
-    if (msg.t === 'snapshot') changes = this.applySnapshot(msg.layers ?? {})
-    else if (msg.t === 'delta') changes = this.applyDelta(msg.layers ?? {})
-    else if (msg.t !== 'ping') return
+    if (msg.t === 'snapshot') {
+      this.awaitingSnapshot = false
+      changes = this.applySnapshot(msg.layers ?? {})
+    } else if (msg.t === 'delta') {
+      if (!this.awaitingSnapshot) changes = this.applyDelta(msg.layers ?? {})
+    } else if (msg.t !== 'ping') return
 
     const wasLive = this.view.state === 'live'
     if (changes.length > 0) {
@@ -279,9 +308,18 @@ export class LiveClient {
     if (!this.haveOffset) {
       this.serverOffsetMs = sample
       this.haveOffset = true
-    } else {
-      this.serverOffsetMs += OFFSET_ALPHA * (sample - this.serverOffsetMs)
+      return
     }
+    if (sample < this.serverOffsetMs - OFFSET_REJECT_BELOW_MS) {
+      this.rejectedOffsets.push(sample)
+      if (this.rejectedOffsets.length >= OFFSET_RESEED_AFTER) {
+        this.serverOffsetMs = Math.max(...this.rejectedOffsets)
+        this.rejectedOffsets = []
+      }
+      return
+    }
+    this.rejectedOffsets = []
+    this.serverOffsetMs += OFFSET_ALPHA * (sample - this.serverOffsetMs)
   }
 
   /** Replace state per kind: ids not in the snapshot are removed, known ids keep their slot. */

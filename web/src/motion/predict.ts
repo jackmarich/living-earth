@@ -21,6 +21,13 @@ export const EARTH_RADIUS_M = 6378137
 /** Below this ground speed (m/s) a plane is treated as stationary. */
 export const MIN_SPEED_MS = 1
 
+/**
+ * Prediction horizon cap, seconds. A plane whose last report is older than
+ * this stops at the predicted spot 10 minutes out instead of flying on along
+ * a stale heading (it is removed from the live view after 15 minutes anyway).
+ */
+export const MAX_PREDICT_SEC = 600
+
 const DEG = Math.PI / 180
 
 export interface Kinematics {
@@ -47,8 +54,10 @@ export function normalizeLon(lon: number): number {
  */
 export function predict(p: Kinematics, dtSec: number): LonLat {
   const { lon, lat, speedMs, headingDeg } = p
-  if (speedMs == null || headingDeg == null || speedMs < MIN_SPEED_MS) return [lon, lat]
-  const delta = (speedMs * dtSec) / EARTH_RADIUS_M // angular distance, radians
+  // Non-finite heading/speed = stationary (the shader sees -1 / 0 for these).
+  if (speedMs == null || headingDeg == null || !Number.isFinite(headingDeg)) return [lon, lat]
+  if (!Number.isFinite(speedMs) || speedMs < MIN_SPEED_MS) return [lon, lat]
+  const delta = (speedMs * Math.min(dtSec, MAX_PREDICT_SEC)) / EARTH_RADIUS_M // angular distance, radians
   if (!(delta > 0)) return [lon, lat]
 
   const phi = lat * DEG
@@ -104,7 +113,11 @@ export interface MotionState extends Kinematics {
  * GLIDE_MS. This is the exact CPU twin of the MotionExtension vertex shader.
  */
 export function motionPosition(s: MotionState, nowSec: number): LonLat {
-  const target = predict(s, Math.max(0, nowSec - s.observedAtSec))
+  // Non-finite observedAt = no prediction (the shader puts it in the far future).
+  const dt = Number.isFinite(s.observedAtSec) ? Math.max(0, nowSec - s.observedAtSec) : 0
+  const target = predict(s, dt)
+  // Non-finite glideStart = no glide (the shader puts it in the far past).
+  if (!Number.isFinite(s.glideStartSec)) return target
   const u = ((nowSec - s.glideStartSec) * 1000) / GLIDE_MS
   if (u >= 1) return target
   return glide(s.glideFrom, target, easeGlide(u))

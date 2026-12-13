@@ -315,3 +315,84 @@ describe('LiveClient', () => {
     expect(FakeSocket.all).toHaveLength(1)
   })
 })
+
+describe('LiveClient hardening', () => {
+  it('clock offset: rejects samples more than 2 s below the estimate once seeded', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([], 1500)) // seed: +500 s
+    expect(client.serverOffsetMs).toBeCloseTo(500_000)
+    // a message delayed by 10 s in transit looks like the server is 10 s behind
+    ws().recv({ t: 'ping', server_time: 1490 })
+    expect(client.serverOffsetMs).toBeCloseTo(500_000)
+    // a sample above the estimate (less delay than before) is accepted
+    ws().recv({ t: 'ping', server_time: 1501 })
+    expect(client.serverOffsetMs).toBeGreaterThan(500_000)
+    // a small dip within 2 s is still averaged in
+    const before = client.serverOffsetMs
+    ws().recv({ t: 'ping', server_time: 1499.5 })
+    expect(client.serverOffsetMs).toBeLessThan(before)
+  })
+
+  it('clock offset: does not update while the document is hidden', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([], 1500))
+    vis.set(true)
+    ws().recv({ t: 'ping', server_time: 1600 })
+    expect(client.serverOffsetMs).toBeCloseTo(500_000)
+    vis.set(false)
+    ws().recv({ t: 'ping', server_time: 1600 })
+    expect(client.serverOffsetMs).toBeGreaterThan(500_000)
+  })
+
+  it('awaitingSnapshot: drops deltas after connect until the first snapshot', () => {
+    const { client, ws } = make()
+    ws().open()
+    expect(client.awaitingSnapshot).toBe(true)
+    ws().recv(delta([ac('early', 1, 1)]))
+    expect(client.layers.aircraft.has('early')).toBe(false)
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    expect(client.awaitingSnapshot).toBe(false)
+    ws().recv(delta([ac('b', 2, 2)]))
+    expect(client.layers.aircraft.has('b')).toBe(true)
+  })
+
+  it('awaitingSnapshot: drops deltas after resync and after setKinds', () => {
+    const { client, ws } = make(['aircraft', 'earthquake'])
+    ws().open()
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    // resync after a long hide
+    vis.set(true)
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(8000)
+      ws().recv({ t: 'ping', server_time: 1000 })
+    }
+    vis.set(false)
+    expect(ws().sent.at(-1)).toEqual({ t: 'resync' })
+    expect(client.awaitingSnapshot).toBe(true)
+    ws().recv(delta([ac('stale', 3, 3)]))
+    expect(client.layers.aircraft.has('stale')).toBe(false)
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    // setKinds
+    client.setKinds(['aircraft'])
+    expect(client.awaitingSnapshot).toBe(true)
+    ws().recv(delta([ac('stale2', 3, 3)]))
+    expect(client.layers.aircraft.has('stale2')).toBe(false)
+    ws().recv(snapshot([ac('a', 1, 1)]))
+    ws().recv(delta([ac('ok', 3, 3)]))
+    expect(client.layers.aircraft.has('ok')).toBe(true)
+  })
+
+  it('awaitingSnapshot: set again on reconnect', () => {
+    const { client, ws } = make()
+    ws().open()
+    ws().recv(snapshot([]))
+    ws().serverClose()
+    vi.advanceTimersByTime(1000)
+    ws().open()
+    expect(client.awaitingSnapshot).toBe(true)
+    ws().recv(delta([ac('x', 1, 1)]))
+    expect(client.layers.aircraft.has('x')).toBe(false)
+  })
+})
