@@ -22,6 +22,17 @@ CIRCLING_MIN_ALT_SAMPLES = 4  # how many samples must carry an altitude
 CIRCLING_MIN_PATH_KM = 40.0
 CIRCLING_MIN_RATIO = 4.0  # path flown / farthest distance from the first sample
 
+# Port congestion: ships stopped near a major port, against the port's own usual count.
+PORT_INTERVAL_S = 900.0
+PORT_STOPPED_KN = 0.5  # slower than this counts as stopped; unknown speed does not
+PORT_RECENT_S = 1800  # a vessel's latest report must be this fresh
+PORT_LEARNING_H = 72  # no verdict until a port has this much history
+PORT_BASELINE_DAYS = 7
+PORT_BASELINE_EXCLUDE_H = 6  # the latest hours are left out of the baseline
+PORT_BUSY_RATIO = 1.5
+PORT_BUSY_MIN_EXTRA = 10  # and at least this many above the baseline
+PORT_COUNTS_KEEP_DAYS = 30
+
 # Episode reconciliation (analytics/episodes.py).
 # An active episode with no hit ends once it has gone this fraction of a detector
 # interval without being updated.

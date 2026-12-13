@@ -1,0 +1,25 @@
+"""Latest report of every vessel seen in the last 30 minutes, as a temp table
+shared by the port and dark-ship detectors (one range read of `positions`)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+
+async def create_recent_vessels(conn: Any, now: datetime) -> None:
+    """Must run inside a transaction (the table is dropped on commit)."""
+    await conn.execute(
+        """
+        CREATE TEMP TABLE recent_vessels ON COMMIT DROP AS
+        SELECT DISTINCT ON (entity_id) entity_id, geom, speed_ms, observed_at
+        FROM positions
+        WHERE kind = 'vessel'
+          AND observed_at > $1::timestamptz - interval '30 minutes'
+          AND observed_at <= $1::timestamptz
+        ORDER BY entity_id, observed_at DESC
+        """,
+        now,
+    )
+    await conn.execute("CREATE INDEX ON recent_vessels USING gist (geom)")
+    await conn.execute("ANALYZE recent_vessels")

@@ -16,6 +16,7 @@ packages = ["shared", "collectors", "writer", "api", "analytics"]
 
 [tool.setuptools.package-data]
 api = ["regions.geojson"]
+shared = ["major_ports.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

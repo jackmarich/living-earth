@@ -1,0 +1,497 @@
+[
+ {
+  "code": "AEFJR",
+  "name": "Fujairah",
+  "locode_name": "Al Fujayrah",
+  "country": "AE",
+  "lon": 56.3333,
+  "lat": 25.1167,
+  "radius_km": 20
+ },
+ {
+  "code": "AEQWE",
+  "name": "Jebel Ali",
+  "locode_name": "Jebel Ali Free Zone",
+  "country": "AE",
+  "lon": 55.05,
+  "lat": 25.0,
+  "radius_km": 15
+ },
+ {
+  "code": "AUBNE",
+  "name": "Brisbane",
+  "locode_name": "Brisbane",
+  "country": "AU",
+  "lon": 153.0167,
+  "lat": -27.4667,
+  "radius_km": 25
+ },
+ {
+  "code": "AUMEL",
+  "name": "Melbourne",
+  "locode_name": "Melbourne",
+  "country": "AU",
+  "lon": 144.9667,
+  "lat": -37.8167,
+  "radius_km": 15
+ },
+ {
+  "code": "AUSYD",
+  "name": "Sydney",
+  "locode_name": "Sydney",
+  "country": "AU",
+  "lon": 151.2,
+  "lat": -33.85,
+  "radius_km": 20
+ },
+ {
+  "code": "BDCGP",
+  "name": "Chattogram",
+  "locode_name": "Chattogram",
+  "country": "BD",
+  "lon": 91.8333,
+  "lat": 22.3333,
+  "radius_km": 15
+ },
+ {
+  "code": "BEANR",
+  "name": "Antwerp",
+  "locode_name": "Antwerpen",
+  "country": "BE",
+  "lon": 4.4167,
+  "lat": 51.2167,
+  "radius_km": 20
+ },
+ {
+  "code": "BRRIG",
+  "name": "Rio Grande",
+  "locode_name": "Rio Grande",
+  "country": "BR",
+  "lon": -52.0833,
+  "lat": -32.05,
+  "radius_km": 15
+ },
+ {
+  "code": "BRSSZ",
+  "name": "Santos",
+  "locode_name": "Santos",
+  "country": "BR",
+  "lon": -46.3167,
+  "lat": -23.9333,
+  "radius_km": 15
+ },
+ {
+  "code": "CAWVR",
+  "name": "Vancouver",
+  "locode_name": "West Vancouver",
+  "country": "CA",
+  "lon": -123.15,
+  "lat": 49.3333,
+  "radius_km": 15
+ },
+ {
+  "code": "CIABJ",
+  "name": "Abidjan",
+  "locode_name": "Abidjan",
+  "country": "CI",
+  "lon": -4.0167,
+  "lat": 5.3333,
+  "radius_km": 15
+ },
+ {
+  "code": "CLSAI",
+  "name": "San Antonio",
+  "locode_name": "San Antonio",
+  "country": "CL",
+  "lon": -71.6,
+  "lat": -33.6,
+  "radius_km": 15
+ },
+ {
+  "code": "CNNBG",
+  "name": "Ningbo-Zhoushan",
+  "locode_name": "Ningbo Pt",
+  "country": "CN",
+  "lon": 121.6667,
+  "lat": 29.9167,
+  "radius_km": 20
+ },
+ {
+  "code": "CNQIN",
+  "name": "Qingdao",
+  "locode_name": "Qingdao",
+  "country": "CN",
+  "lon": 120.3167,
+  "lat": 36.05,
+  "radius_km": 20
+ },
+ {
+  "code": "CNSHG",
+  "name": "Shanghai (Yangshan)",
+  "locode_name": "Shanghai Pt",
+  "country": "CN",
+  "lon": 122.0667,
+  "lat": 30.6333,
+  "radius_km": 20
+ },
+ {
+  "code": "CNTXG",
+  "name": "Tianjin",
+  "locode_name": "Tianjin Xingang Pt",
+  "country": "CN",
+  "lon": 117.7,
+  "lat": 38.9833,
+  "radius_km": 20
+ },
+ {
+  "code": "CNYTN",
+  "name": "Shenzhen (Yantian)",
+  "locode_name": "Yantian Pt",
+  "country": "CN",
+  "lon": 114.3,
+  "lat": 22.6,
+  "radius_km": 15
+ },
+ {
+  "code": "COSPC",
+  "name": "Cartagena",
+  "locode_name": "Sociedad Portuaria Regional Cartagena",
+  "country": "CO",
+  "lon": -75.5333,
+  "lat": 10.4,
+  "radius_km": 15
+ },
+ {
+  "code": "DEHAM",
+  "name": "Hamburg",
+  "locode_name": "Hamburg",
+  "country": "DE",
+  "lon": 9.9333,
+  "lat": 53.5167,
+  "radius_km": 15
+ },
+ {
+  "code": "DJPOD",
+  "name": "Djibouti",
+  "locode_name": "Djibouti",
+  "country": "DJ",
+  "lon": 43.1333,
+  "lat": 11.5833,
+  "radius_km": 15
+ },
+ {
+  "code": "EGPSE",
+  "name": "Port Said East",
+  "locode_name": "Port Said East",
+  "country": "EG",
+  "lon": 32.35,
+  "lat": 31.2167,
+  "radius_km": 15
+ },
+ {
+  "code": "FRLEH",
+  "name": "Le Havre",
+  "locode_name": "Le Havre",
+  "country": "FR",
+  "lon": 0.1,
+  "lat": 49.5,
+  "radius_km": 15
+ },
+ {
+  "code": "GBLGP",
+  "name": "London Gateway",
+  "locode_name": "London Gateway Port",
+  "country": "GB",
+  "lon": 0.4833,
+  "lat": 51.5,
+  "radius_km": 15
+ },
+ {
+  "code": "GRPIR",
+  "name": "Piraeus",
+  "locode_name": "Piraeus",
+  "country": "GR",
+  "lon": 23.6167,
+  "lat": 37.9333,
+  "radius_km": 15
+ },
+ {
+  "code": "HKHKG",
+  "name": "Hong Kong",
+  "locode_name": "Hong Kong",
+  "country": "HK",
+  "lon": 114.1667,
+  "lat": 22.3167,
+  "radius_km": 15
+ },
+ {
+  "code": "IDTPP",
+  "name": "Jakarta (Tanjung Priok)",
+  "locode_name": "Tanjung Priok",
+  "country": "ID",
+  "lon": 106.8833,
+  "lat": -6.1,
+  "radius_km": 15
+ },
+ {
+  "code": "INBOM",
+  "name": "Mumbai",
+  "locode_name": "Mumbai (ex Bombay)",
+  "country": "IN",
+  "lon": 72.8167,
+  "lat": 18.9667,
+  "radius_km": 20
+ },
+ {
+  "code": "ITGIT",
+  "name": "Gioia Tauro",
+  "locode_name": "Gioia Tauro",
+  "country": "IT",
+  "lon": 15.9,
+  "lat": 38.4167,
+  "radius_km": 15
+ },
+ {
+  "code": "JPYOK",
+  "name": "Yokohama",
+  "locode_name": "Yokohama",
+  "country": "JP",
+  "lon": 139.65,
+  "lat": 35.45,
+  "radius_km": 15
+ },
+ {
+  "code": "KRPUS",
+  "name": "Busan",
+  "locode_name": "Busan",
+  "country": "KR",
+  "lon": 129.05,
+  "lat": 35.1333,
+  "radius_km": 20
+ },
+ {
+  "code": "LKCMB",
+  "name": "Colombo",
+  "locode_name": "Colombo",
+  "country": "LK",
+  "lon": 79.85,
+  "lat": 6.9167,
+  "radius_km": 15
+ },
+ {
+  "code": "MACAS",
+  "name": "Casablanca",
+  "locode_name": "Casablanca",
+  "country": "MA",
+  "lon": -7.6,
+  "lat": 33.5833,
+  "radius_km": 15
+ },
+ {
+  "code": "MXZLO",
+  "name": "Manzanillo",
+  "locode_name": "Manzanillo",
+  "country": "MX",
+  "lon": -104.3,
+  "lat": 19.05,
+  "radius_km": 15
+ },
+ {
+  "code": "MYPKG",
+  "name": "Port Klang",
+  "locode_name": "Port Klang (Pelabuhan Klang)",
+  "country": "MY",
+  "lon": 101.4,
+  "lat": 3.0,
+  "radius_km": 15
+ },
+ {
+  "code": "NLRTM",
+  "name": "Rotterdam",
+  "locode_name": "Rotterdam",
+  "country": "NL",
+  "lon": 4.5,
+  "lat": 51.9167,
+  "radius_km": 35
+ },
+ {
+  "code": "NZAKL",
+  "name": "Auckland",
+  "locode_name": "Auckland",
+  "country": "NZ",
+  "lon": 174.8,
+  "lat": -36.8333,
+  "radius_km": 15
+ },
+ {
+  "code": "PACTB",
+  "name": "Colón (Cristóbal)",
+  "locode_name": "Cristóbal",
+  "country": "PA",
+  "lon": -79.9,
+  "lat": 9.35,
+  "radius_km": 15
+ },
+ {
+  "code": "PECLL",
+  "name": "Callao",
+  "locode_name": "Callao",
+  "country": "PE",
+  "lon": -77.1333,
+  "lat": -12.05,
+  "radius_km": 15
+ },
+ {
+  "code": "PKBQM",
+  "name": "Karachi (Port Qasim)",
+  "locode_name": "Muhammad Bin Qasim/Karachi",
+  "country": "PK",
+  "lon": 67.3333,
+  "lat": 24.7667,
+  "radius_km": 15
+ },
+ {
+  "code": "PLNOW",
+  "name": "Gdansk",
+  "locode_name": "Nowy Port/Gdansk",
+  "country": "PL",
+  "lon": 18.6667,
+  "lat": 54.4,
+  "radius_km": 15
+ },
+ {
+  "code": "QARLF",
+  "name": "Ras Laffan",
+  "locode_name": "Ras Laffan",
+  "country": "QA",
+  "lon": 51.5333,
+  "lat": 25.9333,
+  "radius_km": 15
+ },
+ {
+  "code": "RUNVS",
+  "name": "Novorossiysk",
+  "locode_name": "Novorossiysk",
+  "country": "RU",
+  "lon": 37.7667,
+  "lat": 44.7167,
+  "radius_km": 15
+ },
+ {
+  "code": "SADMM",
+  "name": "Dammam",
+  "locode_name": "Ad Dammam",
+  "country": "SA",
+  "lon": 50.2,
+  "lat": 26.5,
+  "radius_km": 15
+ },
+ {
+  "code": "SAJED",
+  "name": "Jeddah",
+  "locode_name": "Jeddah",
+  "country": "SA",
+  "lon": 39.1667,
+  "lat": 21.4667,
+  "radius_km": 15
+ },
+ {
+  "code": "SGSIN",
+  "name": "Singapore",
+  "locode_name": "Singapore",
+  "country": "SG",
+  "lon": 103.85,
+  "lat": 1.2833,
+  "radius_km": 25
+ },
+ {
+  "code": "THLCH",
+  "name": "Laem Chabang",
+  "locode_name": "Laem Chabang",
+  "country": "TH",
+  "lon": 100.8833,
+  "lat": 13.0833,
+  "radius_km": 15
+ },
+ {
+  "code": "TRAMR",
+  "name": "Istanbul (Ambarli)",
+  "locode_name": "Ambarli",
+  "country": "TR",
+  "lon": 28.7,
+  "lat": 40.9667,
+  "radius_km": 15
+ },
+ {
+  "code": "TZDAR",
+  "name": "Dar es Salaam",
+  "locode_name": "Dar es Salaam",
+  "country": "TZ",
+  "lon": 39.2833,
+  "lat": -6.8,
+  "radius_km": 15
+ },
+ {
+  "code": "USBAL",
+  "name": "Baltimore",
+  "locode_name": "Baltimore",
+  "country": "US",
+  "lon": -76.6167,
+  "lat": 39.2833,
+  "radius_km": 15
+ },
+ {
+  "code": "USHOU",
+  "name": "Houston",
+  "locode_name": "Houston",
+  "country": "US",
+  "lon": -95.35,
+  "lat": 29.75,
+  "radius_km": 40
+ },
+ {
+  "code": "USLGB",
+  "name": "Los Angeles / Long Beach",
+  "locode_name": "Long Beach",
+  "country": "US",
+  "lon": -118.1833,
+  "lat": 33.7667,
+  "radius_km": 20
+ },
+ {
+  "code": "USNYC",
+  "name": "New York / New Jersey",
+  "locode_name": "New York",
+  "country": "US",
+  "lon": -74.0,
+  "lat": 40.7,
+  "radius_km": 20
+ },
+ {
+  "code": "VNCLI",
+  "name": "Ho Chi Minh City (Cat Lai)",
+  "locode_name": "Cát Lái",
+  "country": "VN",
+  "lon": 106.7833,
+  "lat": 10.7667,
+  "radius_km": 15
+ },
+ {
+  "code": "ZACPT",
+  "name": "Cape Town",
+  "locode_name": "Cape Town",
+  "country": "ZA",
+  "lon": 18.4167,
+  "lat": -33.9167,
+  "radius_km": 15
+ },
+ {
+  "code": "ZADUR",
+  "name": "Durban",
+  "locode_name": "Durban",
+  "country": "ZA",
+  "lon": 31.0167,
+  "lat": -29.85,
+  "radius_km": 15
+ }
+]

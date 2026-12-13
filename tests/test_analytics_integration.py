@@ -18,7 +18,9 @@ from analytics.circling import detect_circling
 from analytics.detector import Detector, Hit
 from analytics.emergency import detect_emergency
 from analytics.episodes import episode_id, reconcile
+from analytics.ports import detect_ports
 from shared.events import Event
+from shared.ports import load_major_ports
 from writer.migrate import migrate
 from writer.store import store_events
 
@@ -347,3 +349,117 @@ async def test_circling_near_pole(conn):
     (h,) = await detect_circling(conn, NOW)
     assert 7.5 <= h.details["radius_km"] <= 8.5
     assert 65 <= h.details["path_km"] <= 76
+
+
+# --- port congestion -------------------------------------------------------
+
+RTM = next(p for p in load_major_ports() if p.code == "NLRTM")
+KN = 0.514444
+
+
+def vessel(eid, age_s, speed_kn, dlat_km=0.0) -> Event:
+    t = ago(age_s)
+    return Event(
+        source="openwaters", kind="vessel", entity_id=eid, observed_at=t, received_at=t,
+        lon=RTM.lon, lat=RTM.lat + dlat_km / 111.19, speed_ms=speed_kn * KN, heading_deg=0.0,
+        attrs={"type": 70},
+    )  # fmt: skip
+
+
+async def stopped_at_rtm(conn, n, prefix="s"):
+    await store_events(
+        conn, [vessel(f"{prefix}{i}", 60, 0.1, i * 0.1) for i in range(n)]
+    )
+
+
+async def seed_counts(conn, hours, n, port="NLRTM", end_hours_ago=0):
+    t = NOW - timedelta(hours=end_hours_ago)
+    await conn.executemany(
+        "INSERT INTO port_counts (port, at, n) VALUES ($1, $2, $3)",
+        [(port, t - timedelta(minutes=15 * i), n) for i in range(int(hours * 4))],
+    )
+
+
+async def counted(conn):
+    return {
+        r["port"]: r["n"] for r in await conn.fetch("SELECT port, n FROM port_counts")
+    }
+
+
+async def test_port_counts_stopped_only(conn):
+    async with conn.transaction():  # the temp table lives for one transaction
+        await store_events(conn, [
+            *[vessel(f"slow{i}", 60, 0.1, i) for i in range(5)],
+            *[vessel(f"fast{i}", 60, 2.0, i) for i in range(2)],
+            vessel("far", 60, 0.1, RTM.radius_km + 2),
+            vessel("old", 40 * 60, 0.1),
+            vessel("stop_after_move", 900, 8.0), vessel("stop_after_move", 60, 0.1),
+            vessel("move_after_stop", 900, 0.1), vessel("move_after_stop", 60, 8.0),
+        ])  # fmt: skip
+        hits = await detect_ports(conn, NOW)
+    assert hits == []
+    c = await counted(conn)
+    assert c["NLRTM"] == 6
+    assert set(c) == {p.code for p in load_major_ports()}
+    assert sum(c.values()) == 6
+
+
+async def test_port_learning_no_anomaly(conn):
+    await seed_counts(conn, 48, 5, end_hours_ago=0.25)
+    await stopped_at_rtm(conn, 40)
+    async with conn.transaction():
+        assert await detect_ports(conn, NOW) == []
+    assert (await counted(conn))["NLRTM"] == 40
+
+
+async def test_port_busy_fires(conn):
+    await seed_counts(conn, 80, 20, end_hours_ago=0.25)
+    await stopped_at_rtm(conn, 31)
+    async with conn.transaction():
+        hits = await detect_ports(conn, NOW)
+    assert len(hits) == 1
+    h = hits[0]
+    assert (h.subject, h.entity_kind, h.entity_id) == ("NLRTM", "port", None)
+    assert h.label == "Rotterdam: 31 ships stopped (usual 20)"
+    assert h.details["n"] == 31 and h.details["radius_km"] == 35
+    assert (h.lon, h.lat) == (RTM.lon, RTM.lat)
+    await reconcile(conn, "port_congestion", hits, NOW, 900.0)
+    a = await conn.fetchrow("SELECT * FROM anomalies")
+    assert a["id"].startswith("port_congestion:NLRTM:") and a["entity_id"] is None
+
+
+async def test_port_busy_below_threshold_quiet(conn):
+    await seed_counts(conn, 80, 20, end_hours_ago=0.25)
+    await stopped_at_rtm(conn, 25)
+    async with conn.transaction():
+        assert await detect_ports(conn, NOW) == []
+
+
+async def test_port_baseline_excludes_last_6h(conn):
+    await seed_counts(conn, 74, 20, end_hours_ago=6.25)
+    await seed_counts(conn, 6, 60, end_hours_ago=0.25)
+    from shared.ports import PORT_BASELINE_SQL
+
+    r = next(
+        r for r in await conn.fetch(PORT_BASELINE_SQL, NOW) if r["port"] == "NLRTM"
+    )
+    assert r["baseline"] == 20
+    assert r["latest_n"] == 60
+    assert r["first_at"] == NOW - timedelta(hours=6.25) - timedelta(
+        minutes=15 * (74 * 4 - 1)
+    )
+
+
+async def test_port_counts_pruned(conn):
+    await conn.execute(
+        "INSERT INTO port_counts (port, at, n) VALUES ('NLRTM', $1, 3)",
+        NOW - timedelta(days=31),
+    )
+    async with conn.transaction():
+        await detect_ports(conn, NOW)
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM port_counts WHERE at < $1", NOW - timedelta(days=30)
+        )
+        == 0
+    )

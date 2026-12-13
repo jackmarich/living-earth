@@ -19,6 +19,7 @@ from analytics.detector import Detector
 from analytics.emergency import EMERGENCY
 from analytics.episodes import reconcile
 from analytics.health import record
+from analytics.ports import PORTS
 from shared.events import utcnow
 from shared.heartbeat import heartbeat_loop
 from shared.redis_client import connect
@@ -28,7 +29,7 @@ log = logging.getLogger(__name__)
 DEFAULT_DATABASE_URL = "postgresql://living:living@localhost:5432/living"
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 
-DETECTORS: list[Detector] = [EMERGENCY, CIRCLING]
+DETECTORS: list[Detector] = [EMERGENCY, CIRCLING, PORTS]
 
 
 async def _sleep_or_stop(
