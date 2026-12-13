@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ship v1 of Living Earth: live flights (OpenSky) and earthquakes (USGS) on a smooth, polished 3D globe, with click details, a "right now" panel and a public status page, running unattended on one public HTTPS server.
+**Goal:** Ship v1 of Living Earth: live flights (adsb.fi community ADS-B feed) and earthquakes (USGS) on a smooth, polished 3D globe, with click details, a "right now" panel and a public status page, running unattended on one public HTTPS server.
 
 **Architecture:** Python collectors convert each feed into one shared `Event` format and push to Redis Streams. A writer consumer group stores events in Postgres (TimescaleDB + PostGIS). A FastAPI process keeps live state in memory from the same streams, pushes batched changes over a WebSocket, and serves REST endpoints for details, stats and status. A React + MapLibre + deck.gl frontend predicts motion on the GPU between updates. Everything runs under Docker Compose behind Caddy on one VPS.
 
@@ -18,20 +18,20 @@
 - Everything must fit one VPS with a 4 GB RAM target.
 - Every timestamp is UTC and timezone-aware. Positions are WGS84 `lon`, `lat` in degrees.
 - `Event` fields exactly as in the spec: `source`, `kind`, `entity_id`, `observed_at`, `received_at`, `lon`, `lat`, `alt_m`, `speed_ms`, `heading_deg`, `attrs`.
-- OpenSky: OAuth2 client credentials, 4,000 credits/day, 4 credits per world snapshot, default poll 90 s, read `X-Rate-Limit-Remaining`, never deliberately hit 429.
+- Flights come from **adsb.fi open data** (OpenSky's terms forbid live-product use; see `docs/data-sources.md`). Public endpoint `https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{dist}`, max 250 NM, **1 request/second** (send at most one every 1.1 s), no auth. Requests returning 400/401/403/404/429 count against the limit, so never send invalid ones. Terms: personal, non-commercial use; cite adsb.fi with a link to https://adsb.fi.
 - USGS: poll "all earthquakes, past hour" GeoJSON every 60 s and upsert by event ID. Earthquakes are kept forever; the globe shows the last 24 h.
-- Planes not seen for 5 minutes are removed from the live view.
+- Planes not seen for 15 minutes are removed from the live view (busy airspace refreshes every ~2–5 min, quiet airspace every ~30 min).
 - Live updates: full snapshot on connect, then batched changes every 2 s; initial snapshot target under ~1 MB.
 - Positions: TimescaleDB compression after 1 day, retention 7 days.
-- Secrets (OpenSky client ID/secret) live only in a server `.env`, never in the repo. `.env.example` lists names with empty values.
-- Attribution for OpenSky and USGS is always visible in the UI and listed in the README.
+- Secrets (any API keys) live only in a server `.env`, never in the repo. `.env.example` lists names with empty values.
+- Attribution for adsb.fi (with link) and USGS is always visible in the UI and listed in the README.
 - Visual bar: dark, polished, "not a default map."
 - No receiver code in v1. Nothing that would ever publish the author's location.
 - Python dev setup uses `python3 -m venv .venv` + `pip install -e ".[dev]"` (uv isn't installed on this machine). Docker Desktop must be running for integration tests (`-m integration`).
 
 ## Review Focus
 
-1. **OpenSky returns `null` for position, velocity or heading** on some state vectors. Expect: those rows are skipped (no position) or kept without motion fields (no velocity), never a crash and never a plane drawn at 0,0. Test in Task 5.
+1. **adsb.fi aircraft with no position, `alt_baro: "ground"`, or missing `gs`/`track`.** Expect: no-position aircraft are skipped, ground aircraft are kept with `on_ground` true, and missing motion fields become `None`. Never a crash, and never a plane drawn at 0,0. Test in Task 5.
 2. **A source is down for a long time, or returns garbage** (HTTP 5xx, timeout, HTML instead of JSON). Expect: the collector logs an `upstream` failure, backs off, keeps running, and the status page shows it. It never crashes the process or gets counted as our own gap. Test in Task 3.
 3. **A plane crosses the antimeridian (±180°) or flies near a pole** between updates. Expect: predicted positions wrap correctly and the plane doesn't streak across the globe. Test in Task 9.
 4. **The browser tab sleeps in the background and wakes up minutes later.** Expect: the client reconnects or resyncs from a fresh snapshot; planes don't fly off along stale predictions. Test in Task 10.
@@ -142,38 +142,50 @@
 
 ---
 
-### Task 5: OpenSky flight collector with credit pacing
+### Task 5: adsb.fi flight collector with tile scheduler
 
-_Only after Task 2's gate passed._
+_Rewritten 2026-12-12 after Task 2 found OpenSky's terms forbid live-product use. The design's fallback applies: adsb.fi open data. It has no public whole-world endpoint, so the collector tiles the globe into 250 NM circles and spends its 1 request/second on the busiest tiles first._
 
 **Files:**
-- Create: `collectors/opensky.py`
-- Create: `tests/fixtures/opensky_states_all.json` (a real or realistic `/api/states/all` response with ~6 states, including: one on the ground, one with `longitude: null`, one with `velocity: null`, one with `true_track: null`)
-- Test: `tests/test_opensky.py`
+- Create: `collectors/tiles.py`, `collectors/adsbfi.py`
+- Modify: `shared/events.py` (add `"adsbfi"` to `Source`), `collectors/__main__.py` (register `adsbfi`), `.env.example` (remove the `OPENSKY_*` lines)
+- Create: `tests/fixtures/adsbfi_point.json` (make exactly **one** real request, e.g. `https://opendata.adsb.fi/api/v3/lat/51.47/lon/-0.45/dist/50`, then trim to ~6 aircraft, making sure the set includes one with `alt_baro: "ground"`, one without `lat`/`lon`, and one without `gs` or `track`; hand-edit to add any missing case)
+- Test: `tests/test_tiles.py`, `tests/test_adsbfi.py`
 
 **Interfaces:**
 - Consumes: Tasks 1, 3.
 - Produces:
-  - `OPENSKY_STATES_URL = "https://opensky-network.org/api/states/all"`, token URL `https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token` (confirm against the docs read in Task 2), `CREDITS_PER_CALL = 4`, `BASE_INTERVAL_S = 90`.
-  - `parse_states(doc: dict, received_at: datetime) -> list[Event]`: state vector indexes are `0 icao24, 1 callsign, 2 origin_country, 3 time_position, 4 last_contact, 5 longitude, 6 latitude, 7 baro_altitude, 8 on_ground, 9 velocity, 10 true_track, 11 vertical_rate, 13 geo_altitude, 14 squawk`. Skip states with null lon/lat. `entity_id = icao24`. `observed_at` from `time_position`, falling back to `last_contact`. `alt_m = geo_altitude` if present, else `baro_altitude`. `attrs = {callsign (stripped), origin_country, on_ground, vertical_rate, squawk}`.
-  - `class TokenManager`: fetches a client-credentials token and refreshes it 60 s before expiry. `async def bearer(self) -> str`.
-  - `def next_interval(remaining: int | None, now: datetime) -> float`: credits reset at the next 00:00 UTC (confirm in Task 2's notes). If `remaining is None`, return `BASE_INTERVAL_S`. Otherwise return `max(BASE_INTERVAL_S, seconds_until_reset / max(remaining // CREDITS_PER_CALL, 1))`. If `remaining < CREDITS_PER_CALL`, return `seconds_until_reset + 30`.
-  - `async def fetch_opensky(client, tokens: TokenManager, budget: CreditBudget) -> list[Event]`: GET with bearer, store `X-Rate-Limit-Remaining` in `budget.remaining` and in Redis `HSET health:opensky credits_remaining`. A 401 refreshes the token once and retries. A 429 raises `UpstreamError` and sets `budget.remaining = 0`.
+  - `@dataclass(frozen=True) class Tile`: `id: str`, `lat: float`, `lon: float`.
+  - `RADIUS_NM = 250`, `RADIUS_KM = 463.0`.
+  - `make_tiles(lat_min=-60.0, lat_max=75.0) -> list[Tile]`: a hexagonal-style grid. Rows spaced `1.5 × RADIUS_KM` apart in latitude; within a row, centers spaced `√3 × RADIUS_KM` apart along the row's latitude circle, with alternate rows offset by half a spacing. Longitudes normalized to [-180, 180). Ids like `"r07c12"`.
+  - `due_interval_s(count: int) -> float`: `count >= 50 → 120`, `10–49 → 300`, `1–9 → 600`, `0 → 1800`.
+  - `class TileScheduler(tiles)`: `next_tile(now) -> Tile` returns the most overdue tile, i.e. the highest `(now - last_fetched) / due_interval_s(last_count)`. Never-fetched tiles come first; ties break by id. `record(tile_id, now, count) -> None`. `coverage(now) -> dict` → `{"tiles": int, "fetched_last_10min": int, "median_age_s": float}`.
+  - `ADSBFI_URL = "https://opendata.adsb.fi/api/v3/lat/{lat:.4f}/lon/{lon:.4f}/dist/{dist}"`, `REQUEST_SPACING_S = 1.1`.
+  - `parse_adsbfi(doc: dict, received_at: datetime) -> list[Event]`: reads the aircraft list (`ac`, or `aircraft` if that's what the real response uses; the fixture decides). Skips entries with no `lat`/`lon`. `source="adsbfi"`, `kind="aircraft"`, `entity_id = hex.lower()`. `observed_at = response time − seen_pos` (the response's `now` field; the fixture decides whether it's seconds or milliseconds; fall back to `received_at`). Feet to metres ×0.3048: `alt_m = alt_geom` if numeric, else `alt_baro` if numeric, else `0.0` when `alt_baro == "ground"`. Knots to m/s ×0.514444 for `speed_ms = gs`. `heading_deg = track`. `attrs = {callsign (flight, stripped), on_ground (bool), squawk, category, registration (r), type (t)}`, omitting missing keys.
+  - `class LatestSeen`: `is_newer(e: Event) -> bool` remembers the newest `observed_at` per `entity_id` and returns False for duplicates from overlapping tiles. Prunes entries older than 1 h.
+  - `async def fetch_tile(client, tile) -> list[Event]`: GET with a 20 s timeout and a generic User-Agent `living-earth/0.1 (portfolio project)`. Errors, 429, non-JSON and missing aircraft list → `UpstreamError`.
+  - Collector wiring in `__main__.py`: one `run_polling(source="adsbfi", interval=lambda: REQUEST_SPACING_S, ...)` whose fetch picks `scheduler.next_tile(utcnow())`, fetches it, records the count, filters through `LatestSeen`, and writes `scheduler.coverage()` to Redis `HSET health:adsbfi tiles, fetched_last_10min, median_age_s`.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `test_parse_skips_null_position`: the fixture state with `longitude: null` produces no event.
-  - `test_parse_keeps_null_velocity`: the `velocity: null` state produces an event with `speed_ms is None` and real `lon/lat`.
-  - `test_parse_fields`: exact `entity_id`, stripped callsign, `alt_m`, `heading_deg`, `attrs["origin_country"]` for one fixture state.
-  - `test_parse_no_plane_at_zero_zero`: no parsed event has `(lon, lat) == (0, 0)` unless the source says so.
-  - `test_next_interval_plenty`: 4,000 credits at 00:00 UTC → `90`.
-  - `test_next_interval_scarce`: 40 credits with 6 h left → `2160`.
-  - `test_next_interval_exhausted`: 3 credits → seconds until midnight + 30.
-  - `test_429_is_upstream_and_zeroes_budget` (respx).
-  - `test_401_refreshes_token_once` (respx): first call 401, token refetched, second call 200.
-- [ ] **Step 2:** Run `pytest tests/test_opensky.py -v`. Expected: FAIL.
-- [ ] **Step 3:** Implement `collectors/opensky.py`. Register `opensky` in `collectors/__main__.py` with `interval=lambda: next_interval(budget.remaining, utcnow())`.
+  - `test_tiles_cover_sample`: for every integer lat in [-60, 75] and lon in [-180, 179], the haversine distance to the nearest tile center is ≤ `RADIUS_KM`.
+  - `test_tile_count_reasonable`: `500 <= len(make_tiles()) <= 1200`.
+  - `test_tile_lons_normalized`: every `-180 <= lon < 180`.
+  - `test_due_intervals`: 0→1800, 1→600, 9→600, 10→300, 49→300, 50→120.
+  - `test_never_fetched_first`.
+  - `test_busy_before_quiet`: two tiles both fetched 600 s ago with counts 80 and 0 → the busy one is next.
+  - `test_coverage_counts`.
+  - `test_parse_units`: a fixture aircraft's `alt_geom` (ft) → `alt_m` within 0.5 m of ft × 0.3048; `gs` (kt) → `speed_ms` within 0.01 of kt × 0.514444; `heading_deg == track`.
+  - `test_parse_ground`: `alt_baro: "ground"` → `attrs["on_ground"] is True`, `alt_m == 0.0`.
+  - `test_parse_skips_no_position`.
+  - `test_parse_missing_motion_is_none`: no `gs`/`track` → `speed_ms is None`, `heading_deg is None`.
+  - `test_parse_observed_at_uses_seen_pos`.
+  - `test_latest_seen_drops_duplicate`: same hex with the same or older `observed_at` → False; newer → True.
+  - `test_fetch_429_is_upstream`, `test_fetch_html_is_upstream` (respx).
+- [ ] **Step 2:** Run `.venv/bin/pytest tests/test_tiles.py tests/test_adsbfi.py -v`. Expected: FAIL.
+- [ ] **Step 3:** Implement `collectors/tiles.py` and `collectors/adsbfi.py`, register in `__main__.py`, add the `Source` value, and clean `.env.example`.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
-- [ ] **Step 5:** Commit: `git commit -m "OpenSky flight collector with credit pacing"`
+- [ ] **Step 5: Live check (one short run):** run `python -m collectors adsbfi` against a local Redis for 30 seconds. Expected: about 27 fetches at 1.1 s spacing, no 429s, events in `events:aircraft`. Stop it after that; don't leave it running.
+- [ ] **Step 6:** Commit: `git commit -m "adsb.fi flight collector with tile scheduler"`
 
 ---
 
@@ -220,12 +232,12 @@ _Only after Task 2's gate passed._
 - Consumes: `Event`, `stream_key` (Tasks 1, 3).
 - Produces:
   - Wire field order, exported as `FIELDS = {"aircraft": ["id","lon","lat","alt_m","speed_ms","heading_deg","t","callsign","on_ground"], "earthquake": ["id","lon","lat","mag","depth_km","t","place"]}`. `t` is epoch seconds of `observed_at`, a float.
-  - `class LiveState`: `apply(e: Event) -> None` (ignores events older than what's held for that entity); `expire(now: datetime) -> None` (aircraft unseen > 300 s, earthquakes older than 24 h); `snapshot(kinds: set[str]) -> dict` → `{"t": "snapshot", "server_time": float, "layers": {kind: {"fields": [...], "rows": [[...]]}}}`; `drain_changes() -> dict` → `{"t": "delta", "server_time": float, "layers": {kind: {"upsert": rows, "remove": [ids]}}}`; `counts() -> dict[str, int]`.
+  - `class LiveState`: `apply(e: Event) -> None` (ignores events older than what's held for that entity); `expire(now: datetime) -> None` (aircraft unseen > 900 s, earthquakes older than 24 h); `snapshot(kinds: set[str]) -> dict` → `{"t": "snapshot", "server_time": float, "layers": {kind: {"fields": [...], "rows": [[...]]}}}`; `drain_changes() -> dict` → `{"t": "delta", "server_time": float, "layers": {kind: {"upsert": rows, "remove": [ids]}}}`; `counts() -> dict[str, int]`.
   - WebSocket `GET /ws`: on connect, wait up to 1 s for `{"t": "layers", "kinds": [...]}` (default: all), send `snapshot`, then every 2 s send the delta filtered to the client's kinds. Skip empty deltas, but send `{"t": "ping", "server_time": ...}` every 15 s. The client may send `{"t": "layers", ...}` or `{"t": "resync"}` at any time; both trigger a fresh snapshot. Enable permessage-deflate (uvicorn `--ws websockets`).
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_apply_newer_replaces_older`, `test_apply_older_ignored`.
-  - `test_expire_aircraft_after_300s`: seen at T, `expire(T+301s)` → removed, and the id appears in the next delta's `remove`.
+  - `test_expire_aircraft_after_900s`: seen at T, `expire(T+901s)` → removed, and the id appears in the next delta's `remove`.
   - `test_earthquake_revision_updates_not_duplicates`: same id, new mag → 1 row in snapshot with the new mag, appears in the delta's `upsert`.
   - `test_snapshot_filtered_by_kinds`: `snapshot({"earthquake"})` has no `aircraft` key.
   - `test_snapshot_size_10k`: 10,000 synthetic aircraft → `len(json.dumps(snapshot).encode())` gzip-compressed is under 1,000,000 bytes. If it fails, round lon/lat to 4 decimals and other floats to 1, and record the measured size in the test.
@@ -245,12 +257,12 @@ _Only after Task 2's gate passed._
 - Test: `tests/test_api_integration.py` (marked `integration`)
 
 **Interfaces:**
-- Consumes: `LiveState` (Task 7), DB tables (Task 6), Redis `health:*` and `stats:*` keys (Tasks 3, 5).
+- Consumes: `LiveState` (Task 7), DB tables (Task 6), Redis `health:*` (including `health:adsbfi` coverage fields from Task 5) and `stats:*` keys (Tasks 3, 5).
 - Produces:
   - `GET /api/entity/aircraft/{icao24}` → the live state row as an object plus `track`: the last 30 min of `[lon, lat, t]` from `positions`. 404 if unknown.
   - `GET /api/entity/earthquake/{id}` → the `earthquakes` row as an object. 404 if unknown.
   - `GET /api/stats/now` → `{"aircraft": int, "earthquakes_24h": int, "largest_quake_24h": {id, mag, place, t} | null, "regions": [{"name", "aircraft"}]}`. Region counts come from live state positions tested against `regions.geojson` with shapely, cached 10 s (no DB hit on the hot path).
-  - `GET /api/status` → `{"uptime_s", "events_total", "events_total_by_source", "db_size_bytes", "credits_remaining", "feeds": [{"source", "last_ok_at", "events_per_min" (last 10 min), "median_lag_s" (last 10 min), "errors_24h": {"upstream": int, "internal": int}}]}` from `fetches` and Redis.
+  - `GET /api/status` → `{"uptime_s", "events_total", "events_total_by_source", "db_size_bytes", "flight_coverage": {"tiles", "fetched_last_10min", "median_age_s"}, "feeds": [{"source", "last_ok_at", "events_per_min" (last 10 min), "median_lag_s" (last 10 min), "errors_24h": {"upstream": int, "internal": int}}]}` from `fetches` and Redis.
   - `GET /api/healthz` → `200 {"ok": true}` only if Redis and Postgres answer within 2 s (for the uptime checker).
 
 - [ ] **Step 1: Write the failing integration tests:**
@@ -347,14 +359,14 @@ _Only after Task 2's gate passed._
 
 ### Task 12: Production deploy
 
-**Author actions needed first** (the implementer asks the author and waits; it doesn't do these itself): rent the VPS (Hetzner CX22 or similar, ~4 GB RAM, Ubuntu 24.04), buy a domain or choose a subdomain, create the OpenSky API client and put its credentials in the server `.env`, add the server's SSH key and host as GitHub Actions secrets, and sign up for an uptime checker (e.g. UptimeRobot, free).
+**Author actions needed first** (the implementer asks the author and waits; it doesn't do these itself): rent the VPS (Hetzner CX22 or similar, ~4 GB RAM, Ubuntu 24.04), buy a domain or choose a subdomain, add the server's SSH key and host as GitHub Actions secrets, and sign up for an uptime checker (e.g. UptimeRobot, free).
 
 **Files:**
 - Create: `collectors/Dockerfile`, `writer/Dockerfile`, `api/Dockerfile` (one shared Python image is fine: `infra/python.Dockerfile` with different commands), `web/Dockerfile` (build static files, served by Caddy), `infra/docker-compose.prod.yml`, `infra/Caddyfile`, `infra/backup.sh`, `.github/workflows/deploy.yml`, `.github/workflows/test.yml`
 
 **Interfaces:**
 - Produces:
-  - Compose services: `redis` (AOF on, `maxmemory 512mb`), `db`, `writer`, `collectors` (`python -m collectors usgs opensky`), `api` (uvicorn, 1 worker), `caddy` (serves `web/dist`, proxies `/api` and `/ws` to `api`, automatic HTTPS). All use `restart: unless-stopped`, with memory limits adding up to under 3.5 GB.
+  - Compose services: `redis` (AOF on, `maxmemory 512mb`), `db`, `writer`, `collectors` (`python -m collectors usgs adsbfi`), `api` (uvicorn, 1 worker), `caddy` (serves `web/dist`, proxies `/api` and `/ws` to `api`, automatic HTTPS). All use `restart: unless-stopped`, with memory limits adding up to under 3.5 GB.
   - `test.yml`: on every push, run `pytest` (unit), `pytest -m integration` against service containers, and `npx vitest run`.
   - `deploy.yml`: on push to `main` after tests pass, SSH to the server, `git pull`, `docker compose -f infra/docker-compose.prod.yml up -d --build`.
   - `backup.sh`: nightly cron `pg_dump` of `earthquakes` and `fetches` only, keep 14 days locally.
@@ -380,7 +392,7 @@ _Only after Task 2's gate passed._
 - Produces:
   - `scripts/gap_report.py --since <ISO> --until <ISO>`: from the `fetches` table, for each feed, list every gap over 10 min between successful fetches and label it `upstream` (all failures in the gap were upstream), `internal` (any internal failure, or no fetch records at all, meaning our process was down) or `mixed`. Exit code 1 if any `internal` or `mixed` gap exists.
 
-- [ ] **Step 1: Write the failing smoke test:** with the dev compose stack, run the USGS and OpenSky collectors against respx-served fixtures, plus the writer and the api. Assert rows land in `positions` and `earthquakes`, and that a WebSocket client receives a snapshot containing the fixture aircraft and quakes within 10 s.
+- [ ] **Step 1: Write the failing smoke test:** with the dev compose stack, run the USGS and adsb.fi collectors against respx-served fixtures, plus the writer and the api. Assert rows land in `positions` and `earthquakes`, and that a WebSocket client receives a snapshot containing the fixture aircraft and quakes within 10 s.
 - [ ] **Step 2:** Write the failing `gap_report` tests (in the same file): seeded fetches with an 11-min upstream-only gap → labeled `upstream`, exit 0; a 12-min gap with no records → `internal`, exit 1.
 - [ ] **Step 3:** Run `pytest -m integration tests/test_e2e_smoke.py -v`. Expected: FAIL. Implement `gap_report.py`. Run again. Expected: PASS.
 - [ ] **Step 4:** Commit: `git commit -m "e2e smoke test and gap report"`
