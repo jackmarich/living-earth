@@ -35,7 +35,7 @@
 		# index.html (and other unhashed files) must revalidate quickly.
 		@shell not path /assets/*
 		header @shell Cache-Control "public, max-age=60"
-		# SPA routes (/status) fall back to index.html.
+		# SPA routes (/status, /data) fall back to index.html.
 		try_files {path} /index.html
 		file_server
 	}

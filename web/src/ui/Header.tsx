@@ -36,7 +36,7 @@ export function Header({
   replayClock = null,
 }: {
   state: ConnectionState | null
-  page: 'globe' | 'status'
+  page: 'globe' | 'status' | 'data'
   /** False until the first live connection: shows "Connecting" instead of "Reconnecting". */
   everLive?: boolean
   /** Set while replaying: the state reads "Replay" and the clock shows replay time. */
@@ -67,11 +67,17 @@ export function Header({
           )
         )}
         {replayClock ? <ReplayClock nowSec={replayClock} /> : <UtcClock />}
-        {page === 'globe' ? (
+        {page !== 'data' && (
+          <a className="hdr-link" href="/data">
+            About the data
+          </a>
+        )}
+        {page !== 'status' && (
           <a className="hdr-link" href="/status">
             Status
           </a>
-        ) : (
+        )}
+        {page !== 'globe' && (
           <a className="hdr-link" href="/">
             Globe
           </a>
