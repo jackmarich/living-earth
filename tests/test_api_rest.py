@@ -288,3 +288,56 @@ def test_storms_active_and_live_entity_without_postgres(app):
         assert body == active[0]
         # not live: only the database knows, and it is down
         assert c.get("/api/entity/storm/other").status_code == 503
+
+
+DETECTORS = ["emergency", "circling", "dark_ship", "port_congestion"]
+
+
+def test_status_lists_analytics_detectors_from_the_health_hash(app):
+    with TestClient(app) as c:
+        r = fakeredis.aioredis.FakeRedis()
+        app.state.redis = r
+
+        async def seed() -> None:
+            await r.hset(
+                "health:analytics",
+                mapping={
+                    "circling.interval_s": "120.0",
+                    "circling.duration_ms": "850",
+                    "circling.last_ok_at": "2026-12-13T12:00:00+00:00",
+                    "circling.last_n": "3",
+                    "circling.last_error_at": "2026-12-13T11:00:00+00:00",
+                    "circling.last_error": "timeout",
+                },
+            )
+
+        c.portal.call(seed)  # type: ignore[union-attr]
+        b = c.get("/api/status").json()
+    [comp] = b["components"]
+    assert comp["name"] == "analytics"
+    assert [d["name"] for d in comp["detectors"]] == DETECTORS
+    circ = comp["detectors"][1]
+    assert circ == {
+        "name": "circling",
+        "interval_s": 120.0,
+        "last_ok_at": "2026-12-13T12:00:00+00:00",
+        "last_error_at": "2026-12-13T11:00:00+00:00",
+        "last_error": "timeout",
+        "last_n": 3,
+        "duration_ms": 850,
+    }
+    quiet = comp["detectors"][0]
+    assert quiet["last_ok_at"] is None and quiet["interval_s"] is None
+
+
+def test_status_detectors_are_empty_when_redis_is_down():
+    app = create_app(
+        tail=False, seed=False, database_url=DEAD_DB, redis_url="redis://127.0.0.1:1/0"
+    )
+    with TestClient(app) as c:
+        b = c.get("/api/status").json()
+    [comp] = b["components"]
+    assert [d["name"] for d in comp["detectors"]] == DETECTORS
+    assert all(
+        d["last_ok_at"] is None and d["last_n"] is None for d in comp["detectors"]
+    )

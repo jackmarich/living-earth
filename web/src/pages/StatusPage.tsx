@@ -3,7 +3,7 @@ import { Attribution } from '../ui/Attribution'
 import { Header } from '../ui/Header'
 import { DASH, fmtAgo, fmtBytes, fmtCount, fmtDuration } from '../ui/format'
 import { usePoll } from '../ui/usePoll'
-import { FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, feedHealth, fmtLag, schedulerLoad, type FeedMeta, type Health, type Status } from './statusModel'
+import { DETECTOR_NAMES, FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, currentError, detectorHealth, feedHealth, fmtLag, schedulerLoad, type FeedMeta, type Health, type Status } from './statusModel'
 
 function useNow(everyMs: number) {
   const [now, setNow] = useState(() => Date.now())
@@ -21,6 +21,7 @@ export function StatusPage() {
   const now = useNow(1000)
   const cov = data?.flight_coverage
   const load = schedulerLoad(cov)
+  const detectors = data?.components?.find((c) => c.name === 'analytics')?.detectors ?? []
   const covPct = cov?.tiles && cov.fetched_last_10min != null ? Math.min(1, cov.fetched_last_10min / cov.tiles) : null
 
   return (
@@ -111,6 +112,57 @@ export function StatusPage() {
           <p className="dim small note">
             Upstream errors are the source failing (HTTP error, timeout, bad payload); they do not count as our
             downtime. Internal errors are our own collector failing.
+          </p>
+        </section>
+
+        <section className="panel status-block">
+          <h2 className="label">Internal components</h2>
+          <h3 className="small">Analytics</h3>
+          <div className="table-wrap">
+            <table className="feeds">
+              <thead>
+                <tr>
+                  <th>Detector</th>
+                  <th className="r">Interval</th>
+                  <th>Last run</th>
+                  <th className="r">Found</th>
+                  <th className="r">Duration</th>
+                  <th>Last error</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detectors.map((d) => {
+                  const meta = DETECTOR_NAMES[d.name] ?? { name: d.name, what: '' }
+                  const h = detectorHealth(d, now)
+                  const err = currentError(d)
+                  return (
+                    <tr key={d.name}>
+                      <td>
+                        <span className={`dot ${h}`} aria-label={h} />
+                        {meta.name}
+                        <div className="dim small">{meta.what}</div>
+                      </td>
+                      <td className="mono r">{d.interval_s ? fmtDuration(d.interval_s) : DASH}</td>
+                      <td className="mono">{d.last_ok_at ? fmtAgo((now - Date.parse(d.last_ok_at)) / 1000) : DASH}</td>
+                      <td className="mono r">{fmtCount(d.last_n)}</td>
+                      <td className="mono r">{d.duration_ms == null ? DASH : `${fmtCount(d.duration_ms)} ms`}</td>
+                      <td className={err ? 'bad' : 'dim'}>{err ?? DASH}</td>
+                    </tr>
+                  )
+                })}
+                {detectors.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="dim">
+                      {error ? 'Status unavailable.' : 'Loading…'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="dim small note">
+            Runs in its own container, reading the same database. If a detector stops, the API reports unusual activity
+            as paused instead of none.
           </p>
         </section>
 

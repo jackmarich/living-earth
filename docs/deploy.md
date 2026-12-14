@@ -3,8 +3,10 @@
 Everything below is for you to run; none of it has been done yet.
 v2 adds no new service, secret or environment variable: the `collectors` service
 runs all five feeds (`usgs adsbfi openwaters firms gdacs`), none of which needs
-an API key, and the container memory limits still total 3,456 MB. Local prod
-stack, CI workflows and `infra/backup.sh` are already written and tested.
+an API key. v3 adds one service, `analytics` (192m), migration `005_anomalies`
+and no new secret; the container memory limits now total 3,648 MB (table under
+"v3 notes"). Local prod stack, CI workflows and `infra/backup.sh` are already
+written and tested.
 
 ## 1. VPS
 
@@ -94,13 +96,13 @@ plus `docker compose ... up -d --build`.
 
 ## 4. Backups
 
-`infra/backup.sh` writes `living-<ts>.dump` (the `earthquakes` and `storms`
+`infra/backup.sh` writes `living-<ts>.dump` (the `earthquakes`, `storms` and `anomalies`
 tables, `pg_dump -Fc`) and `fetches-<ts>.csv.gz` into `~/living-earth/backups/`,
 keeping 14 days. (`fetches` is a hypertable, so it is exported as CSV; a plain
 `pg_dump --table` would silently save zero rows.) Not backed up: `positions`
 (aircraft, ship and storm fixes, a 7-day rolling window) and `fire_detections`
 (30 days); both refill from the live feeds. `storms` is small but is the only
-permanent record of past storms. Cron, as the deploy user (`crontab -e`):
+permanent record of past storms; `anomalies` is the record of what the detectors flagged (`port_counts`, the port baseline, refills from `positions`). Cron, as the deploy user (`crontab -e`):
 
 ```
 17 3 * * * /home/<user>/living-earth/infra/backup.sh >> /home/<user>/living-earth/backups/backup.log 2>&1
@@ -148,9 +150,28 @@ Create two HTTP(s) monitors, 5 min interval, email alert to you:
 
 - Ships, fires and storms need no keys. The only egress is HTTPS to `ais.openwaters.io`, `firms.modaps.eosdis.nasa.gov` and `www.gdacs.org`; the browser also calls `ais.openwaters.io` directly for ship details, which `infra/Caddyfile` allows in `connect-src`.
 - Migrations `002_fires`, `003_storms` and `004_replay` run automatically when the writer starts. The first deploy of v2 builds the partial replay index on `positions` (`004_replay`), which scans every uncompressed position row (tens of millions on a full 7-day window) and can take several minutes on 2 vCPUs. The writer keeps its heartbeat going while migrations run, so its healthcheck passes and `up -d` does not fail; the API starts and serves meanwhile (the build blocks writes to `positions`, not reads). Ingest pauses until the index is done: events queue in the Redis streams and the writer catches up, but a stream past its length cap (`shared/streams.py`) drops its oldest entries, so a long build can leave a short gap in aircraft history. Watch it with `docker compose ... logs -f writer` ("applied migrations", then "writer started").
-- Fire detections are kept 30 days (compressed after 2); positions stay a 7-day window. Neither is in `infra/backup.sh`, which saves `earthquakes`, `storms` and `fetches` (see Backups).
+- Fire detections are kept 30 days (compressed after 2); positions stay a 7-day window. Neither is in `infra/backup.sh`, which saves `earthquakes`, `storms`, `anomalies` and `fetches` (see Backups).
 - Redis is 512 MB with `noeviction` and per-kind stream length caps (`shared/streams.py`), so a stalled writer makes the collectors fail loudly instead of Redis evicting data.
 - Check after deploy: `curl -s https://<your-domain>/api/status` lists five feeds, and the WebSocket snapshot carries `aircraft`, `earthquake`, `vessel`, `fire` and `storm` layers.
+
+## v3 notes
+
+- One new service, `analytics` (`python -m analytics`): four detectors on their own intervals, no ports, no secret, no API key. Migration `005_anomalies` (the `anomalies` and `port_counts` tables) is applied by the writer on deploy. The writer starts first; analytics waits for it to be healthy.
+- Memory limits, all seven services:
+
+  | Service | mem_limit |
+  |---|---|
+  | db | 1,536 MB |
+  | redis | 768 MB |
+  | api | 512 MB |
+  | writer | 256 MB |
+  | collectors | 256 MB |
+  | analytics | 192 MB |
+  | caddy | 128 MB |
+  | **Total** | **3,648 MB** |
+
+- `/api/status` lists the four detectors under `components`; `/api/healthz` ignores analytics, so a stopped detector shows as "Detection paused" in the UI without failing the API's health.
+- Check after deploy: `curl -s https://<your-domain>/api/status` shows each detector with a recent `last_ok_at`; `/api/anomalies` answers with `stale: false`; `/api/ports` lists 55 ports, all `learning` for the first 72 hours.
 
 ## Running the prod stack locally
 

@@ -21,6 +21,21 @@ export interface FlightCoverage {
   stretch: number | null
 }
 
+export interface DetectorStatus {
+  name: string
+  interval_s: number | null
+  last_ok_at: string | null
+  last_error_at: string | null
+  last_error: string | null
+  last_n: number | null
+  duration_ms: number | null
+}
+
+export interface Component {
+  name: string
+  detectors: DetectorStatus[]
+}
+
 /** Counters are null when Redis is unreachable. */
 export interface Status {
   uptime_s: number
@@ -30,6 +45,7 @@ export interface Status {
   db_size_bytes: number | null
   flight_coverage: FlightCoverage
   feeds: FeedStatus[]
+  components?: Component[]
 }
 
 export type Health = { ok: boolean; failed?: string[]; checks?: Record<string, boolean> }
@@ -84,6 +100,32 @@ export function feedHealth(f: FeedStatus, nowMs: number): 'ok' | 'stale' | 'down
   return 'down'
 }
 
+export const DETECTOR_NAMES: Record<string, { name: string; what: string }> = {
+  emergency: { name: 'Emergency squawk', what: 'Aircraft broadcasting 7500, 7600 or 7700' },
+  circling: { name: 'Circling aircraft', what: 'Flying a loop: long path over a small area' },
+  dark_ship: { name: 'Ship gone dark', what: 'A vessel stopped reporting while neighbours still do' },
+  port_congestion: { name: 'Port congestion', what: 'Far more ships near a major port than usual' },
+}
+
+/**
+ * Freshness of a detector from its last successful run, in multiples of its own
+ * interval. `last_error` is never cleared, so only `last_ok_at` counts here.
+ */
+export function detectorHealth(d: DetectorStatus, nowMs: number): 'ok' | 'stale' | 'down' | 'unknown' {
+  if (!d.last_ok_at || !d.interval_s) return 'unknown'
+  const age = (nowMs - Date.parse(d.last_ok_at)) / 1000
+  if (!Number.isFinite(age)) return 'unknown'
+  if (age <= 3 * d.interval_s) return 'ok'
+  if (age <= 10 * d.interval_s) return 'stale'
+  return 'down'
+}
+
+/** The last error, only while it is newer than the last success (it is never cleared). */
+export function currentError(d: DetectorStatus): string | null {
+  if (!d.last_error || !d.last_error_at) return null
+  if (d.last_ok_at && Date.parse(d.last_error_at) <= Date.parse(d.last_ok_at)) return null
+  return d.last_error
+}
 
 /** Median lag: seconds with one decimal under 2 min, then minutes (USGS lag is often ~30 min). */
 export function fmtLag(sec: number | null): string {

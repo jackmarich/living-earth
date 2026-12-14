@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FEED_NAMES, feedHealth, fmtLag, schedulerLoad, type FeedStatus } from './statusModel'
+import { DETECTOR_NAMES, FEED_NAMES, currentError, detectorHealth, feedHealth, fmtLag, schedulerLoad, type DetectorStatus, type FeedStatus } from './statusModel'
 
 const feed = (last_ok_at: string | null, source = 'usgs'): FeedStatus => ({
   source, last_ok_at, events_per_min: null, median_lag_s: null, errors_24h: null,
@@ -74,5 +74,38 @@ describe('schedulerLoad', () => {
   it('is unknown without data', () => {
     expect(schedulerLoad(cov(null, null))).toEqual({ tone: null, value: '—', sub: 'no scheduler data yet' })
     expect(schedulerLoad(undefined).tone).toBeNull()
+  })
+})
+
+describe('detectorHealth', () => {
+  const now = Date.parse('2026-12-13T12:00:00Z')
+  const det = (ageS: number | null, interval_s: number | null = 60): DetectorStatus => ({
+    name: 'circling', interval_s, last_ok_at: ageS == null ? null : new Date(now - ageS * 1000).toISOString(),
+    last_error_at: null, last_error: null, last_n: 0, duration_ms: 10,
+  })
+  it('is ok at 2x the interval, stale at 5x, down at 11x', () => {
+    expect(detectorHealth(det(120), now)).toBe('ok')
+    expect(detectorHealth(det(300), now)).toBe('stale')
+    expect(detectorHealth(det(660), now)).toBe('down')
+  })
+  it('is unknown when it never ran or the interval is unknown', () => {
+    expect(detectorHealth(det(null), now)).toBe('unknown')
+    expect(detectorHealth(det(30, null), now)).toBe('unknown')
+  })
+  it('names the four detectors', () => {
+    expect(Object.keys(DETECTOR_NAMES)).toEqual(['emergency', 'circling', 'dark_ship', 'port_congestion'])
+  })
+})
+
+describe('currentError', () => {
+  const d = (ok: string | null, err: string | null): DetectorStatus => ({
+    name: 'circling', interval_s: 60, last_ok_at: ok, last_error_at: err, last_error: err ? 'timeout' : null,
+    last_n: 0, duration_ms: 1,
+  })
+  it('shows an error only while it is newer than the last success', () => {
+    expect(currentError(d('2026-12-13T12:00:00Z', '2026-12-13T11:00:00Z'))).toBeNull()
+    expect(currentError(d('2026-12-13T11:00:00Z', '2026-12-13T12:00:00Z'))).toBe('timeout')
+    expect(currentError(d(null, '2026-12-13T12:00:00Z'))).toBe('timeout')
+    expect(currentError(d('2026-12-13T12:00:00Z', null))).toBeNull()
   })
 })

@@ -16,6 +16,8 @@ log = logging.getLogger("api.status")
 
 SOURCES = ["usgs", "adsbfi", "openwaters", "firms", "gdacs"]
 COVERAGE_KEY = "health:adsbfi"
+ANALYTICS_HEALTH_KEY = "health:analytics"
+ANALYTICS_DETECTORS = ["emergency", "circling", "dark_ship", "port_congestion"]
 
 # Time-bounded: `fetches` grows ~78k rows/day, never scan it whole.
 _SIZE_SQL = "SELECT pg_database_size(current_database()) AS size"
@@ -64,6 +66,7 @@ async def _redis_part(redis: Any) -> dict[str, Any]:
                     pipe.get(f"stats:events_total:{s}")
                 for s in SOURCES:
                     pipe.hgetall(f"health:{s}")
+                pipe.hgetall(ANALYTICS_HEALTH_KEY)
                 res = await pipe.execute()
     except Exception as exc:  # noqa: BLE001
         log.warning("status: Redis unavailable (%s)", type(exc).__name__)
@@ -72,6 +75,7 @@ async def _redis_part(redis: Any) -> dict[str, Any]:
             "today": None,
             "by_source": {s: None for s in SOURCES},
             "health": {s: {} for s in SOURCES},
+            "analytics": {},
         }
     n = len(SOURCES)
     return {
@@ -79,7 +83,24 @@ async def _redis_part(redis: Any) -> dict[str, Any]:
         "today": _num(_s(res[1]), int) or 0,
         "by_source": {s: _num(_s(res[2 + i]), int) or 0 for i, s in enumerate(SOURCES)},
         "health": {s: _hash(res[2 + n + i]) for i, s in enumerate(SOURCES)},
+        "analytics": _hash(res[2 + 2 * n]),
     }
+
+
+def _detectors(h: dict[str, str]) -> list[dict[str, Any]]:
+    """One entry per detector from the `<name>.<field>` hash fields; nulls when unseen."""
+    return [
+        {
+            "name": d,
+            "interval_s": _num(h.get(f"{d}.interval_s"), float),
+            "last_ok_at": h.get(f"{d}.last_ok_at") or None,
+            "last_error_at": h.get(f"{d}.last_error_at") or None,
+            "last_error": h.get(f"{d}.last_error") or None,
+            "last_n": _num(h.get(f"{d}.last_n"), int),
+            "duration_ms": _num(h.get(f"{d}.duration_ms"), int),
+        }
+        for d in ANALYTICS_DETECTORS
+    ]
 
 
 async def _db_part(db: Db) -> dict[str, Any] | None:
@@ -142,6 +163,7 @@ async def build_status(redis: Any, db: Db, started_at: float) -> dict[str, Any]:
             "stretch": _num(cov.get("stretch"), float),
         },
         "feeds": feeds,
+        "components": [{"name": "analytics", "detectors": _detectors(r["analytics"])}],
     }
 
 

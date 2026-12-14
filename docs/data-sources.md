@@ -202,3 +202,11 @@ Request: `GET https://opendata.adsb.fi/api/v3/lat/51.47/lon/-0.45/dist/25`
 - Terms: UNECE publishes UN/LOCODE free of charge; the republisher's own scripts are PDDL, and it notes the data's own licence is not stated explicitly. Credited in the README.
 - Refresh: UN/LOCODE is updated about twice a year; re-run the script on a newer CSV.
 
+## Major ports (UN/LOCODE, v3)
+
+- What: the 55 ports whose congestion the analytics service watches, in `shared/major_ports.json` (`code`, `name`, `locode_name`, `country`, `lon`, `lat`, `radius_km`). Built by `scripts/make_major_ports.py path/to/code-list.csv`, from the same UN/LOCODE CSV as above; the CSV itself is not in the repo.
+- Curated by hand: the script embeds a list of (code, display name, radius). It exits non-zero if a code is missing, marked for deletion or has no coordinates, or if two circles overlap. It never falls back silently.
+- Why some famous codes are replaced: many well-known codes have no coordinates in UN/LOCODE (CNSHA, CNNGB, CNSZX, CNTAO, CNTSN, AEJEA, MAPTM, ESALG, ESVLC, GBFXT, USSAV, USSEA, CAVAN, TWKHH, JPNGO, INNSA, INMUN, OMSLL, KEMBA, NGAPP). The list uses the port-specific code that does, for example CNSHG (Yangshan) for Shanghai.
+- Dropped: `ARBUE` (its coordinate is about 27 km inland of the port) and `USLAX` (downtown Los Angeles; `USLGB` covers San Pedro Bay).
+- Radius: 15 km by default (40 ports). Overrides for large or spread-out harbours: 20 km (11 ports), 25 km (Singapore, Brisbane), 35 km (Rotterdam) and 40 km (Houston). The coordinate is one point in the harbour, so the circle is an approximation of the port area.
+- Terms: as for UN/LOCODE above.

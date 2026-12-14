@@ -18,9 +18,22 @@ Living Earth shows every aircraft adsb.fi can see, the ships Open Waters AIS tra
 - **Wildfires:** NASA FIRMS VIIRS detections (low confidence dropped), aggregated to 0.1 degree cells.
 - **Tropical cyclones:** GDACS, with track and forecast cone. With none active the UI says "No active tropical cyclones", which is the normal case.
 - **24-hour replay:** scrub back through stored history; entering replay clears the live data and leaving it reconnects and resyncs, so live and replayed data never mix.
-- **Status page:** per-feed freshness, lag and errors, split into upstream failures and ours.
+- **Unusual activity:** four detectors flag emergency squawks, circling aircraft, ships gone dark and congested ports. They appear as pulsing rings on the globe, in an "Unusual right now" list and in the details of the thing involved. See [Unusual activity](#unusual-activity).
+- **About the data (`/data`):** an honest page on what each feed covers, how fresh it is and what the detectors can and cannot say.
+- **Status page:** per-feed freshness, lag and errors, split into upstream failures and ours, plus the health of each detector.
 
 The point is the plumbing: five very different feeds are normalised into one `Event` format, streamed through Redis, stored in TimescaleDB/PostGIS, and pushed to the browser as a snapshot plus small deltas. Between updates the browser moves each plane itself, on the GPU.
+
+## Unusual activity
+
+A separate `analytics` container runs four SQL detectors over the stored positions, each on its own interval, and turns their hits into episodes in an `anomalies` table. The thresholds are named constants in `analytics/config.py`, mirrored on the [data page](https://earth.jackmarich.com/data#unusual).
+
+- **Emergency squawk:** an aircraft whose last two reports both carry 7500, 7600 or 7700.
+- **Circling:** an aircraft above 1,500 ft that flew at least 40 km inside a small area (path at least 4 times its farthest distance from the first sample) over 30 minutes.
+- **Ship gone dark:** a vessel that was under way (median above 3 kn), then silent for 2 to 12 hours while 3 or more neighbours within 30 km kept reporting, and not near a major port.
+- **Port congestion:** far more stopped ships near one of 55 major ports than that port's own 7-day usual count (at least 1.5 times and 10 more); a port shows "learning" until it has 72 hours of history.
+
+If the detectors stop, the API says so and the UI shows "Detection paused" rather than "none".
 
 ## Architecture
 
@@ -36,6 +49,10 @@ flowchart LR
     W --> P[(Postgres + Timescale + PostGIS)]
     R -->|tail| L[API live state]
     P -.->|details, tracks, stats| API[FastAPI REST]
+    P -->|recent positions| AN[Analytics: 4 detectors]
+    AN -->|anomalies, port_counts| P
+    AN -.->|detector health| R
+    P -.->|anomalies, ports| API
     L -->|snapshot + 2 s deltas| WS[WebSocket /ws]
     WS --> B[Browser: deck.gl + MapLibre]
     P -.->|time-sliced history| RP[REST /api/replay]
@@ -71,7 +88,8 @@ Measured locally, not on production.
 | Fires | about 18,500 active 0.1 degree cells from about 180k satellite detections a day (NOAA-20 and NOAA-21 VIIRS); Africa is the largest region at about 12k cells, measured on 2026-12-13 |
 | Storms | 0 active tropical cyclones when measured on 2026-12-13 (the empty state) |
 | Replay | `/api/replay/state` about 1.4 s; a 15 minute aircraft slice about 1 s for 75k rows, measured on 2026-12-13 on dev hardware |
-| Tests | 360 Python unit, 50 Python integration (real Redis and Postgres), 199 web |
+| Detectors | `EXPLAIN ANALYZE` on synthetic data in the dev database: circling 618 ms (150k rows), ships gone dark 412 ms (about 1,200 candidates), port count 1.3 ms; each runs on its own interval with a statement timeout |
+| Tests | 451 Python unit, 96 Python integration (real Redis and Postgres), 250 web |
 
 The flight rows are v1's measurements and the ship, fire, storm and replay rows come from a local dev stack with the live feeds. They are measurements, not guarantees.
 
@@ -126,7 +144,7 @@ One VPS, Docker Compose behind Caddy, CI to deploy. See [`docs/deploy.md`](docs/
 ## Roadmap
 
 - **v2 (built):** ships, fires, storms and replay of the stored history.
-- **v3:** anomaly detection and smarter request budgeting.
+- **v3 (built):** anomaly detection: emergency squawks, circling aircraft, ships gone dark and port congestion, plus the `/data` page.
 - **v4:** my own ADS-B receiver as a primary source.
 
 ## License
