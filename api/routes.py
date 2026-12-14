@@ -169,7 +169,11 @@ async def storms_active(request: Request) -> list[dict[str, Any]]:
 
 @router.get("/stats/now")
 async def stats_now(request: Request) -> dict[str, Any]:
-    return request.app.state.right_now.compute()
+    from api.anomalies import active_counts  # anomalies imports this module
+
+    s = request.app.state
+    # copy: compute() hands out its shared cached dict
+    return {**s.right_now.compute(), "anomalies": await active_counts(s)}
 
 
 @router.get("/status")

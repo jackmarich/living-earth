@@ -12,6 +12,8 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from api.anomalies import AnomalyCache
+from api.anomalies import router as anomalies_router
 from api.db import Db
 from api.live_state import LiveState
 from api.replay import reset_slots as reset_replay_slots
@@ -95,9 +97,11 @@ def create_app(
     app.state.db = db
     app.state.right_now = RightNow(live)
     app.state.status_cache = StatusCache()
+    app.state.anomaly_cache = AnomalyCache()
     app.state.started_at = time.monotonic()
     app.include_router(ws_router)
     app.include_router(api_router)
+    app.include_router(anomalies_router)
     app.include_router(replay_router)
 
     @app.get("/healthz")

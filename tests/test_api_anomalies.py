@@ -1,0 +1,290 @@
+"""/api/anomalies, /api/ports and the anomaly counts in /api/stats/now (fakes, no Docker)."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import fakeredis.aioredis
+import pytest
+from starlette.testclient import TestClient
+
+from api.main import create_app
+from shared.ports import load_major_ports
+
+DEAD_DB = "postgresql://nobody:x@127.0.0.1:1/none"
+NOW = datetime.now(UTC)
+TYPES = ["emergency", "circling", "dark_ship", "port_congestion"]
+INTERVALS = {"emergency": 60, "circling": 120, "dark_ship": 300, "port_congestion": 900}
+
+
+def arow(
+    id_: str, type_: str, started_min: float, ended_min: float | None = None
+) -> dict[str, Any]:
+    return {
+        "id": id_, "type": type_, "entity_kind": "aircraft", "entity_id": id_, "label": id_,
+        "started_at": NOW - timedelta(minutes=started_min),
+        "updated_at": NOW - timedelta(minutes=1),
+        "ended_at": None if ended_min is None else NOW - timedelta(minutes=ended_min),
+        "lon": 1.5, "lat": 2.5, "details": '{"k": 1}',
+    }  # fmt: skip
+
+
+class FakeDb:
+    """Canned rows by statement; counts calls; can be down."""
+
+    def __init__(
+        self, rows: list[dict[str, Any]] | None = None, down: bool = False
+    ) -> None:
+        self.rows = rows or []
+        self.down = down
+        self.calls: list[str] = []
+        self.baseline: list[dict[str, Any]] = []
+
+    async def fetch(self, sql: str, *args: Any, timeout: float = 3.0) -> list[Any]:
+        self.calls.append(sql)
+        if self.down:
+            raise OSError("db down")
+        if "GROUP BY type" in sql:
+            by: dict[str, int] = {}
+            for r in self.rows:
+                if r["ended_at"] is None:
+                    by[r["type"]] = by.get(r["type"], 0) + 1
+            return [{"type": t, "n": n} for t, n in by.items()]
+        if "FROM anomalies" in sql:
+            return self.rows
+        if "FROM port_counts" in sql and "GROUP BY port" in sql:
+            return self.baseline
+        return []
+
+    async def close(self) -> None:
+        pass
+
+
+class DownRedis:
+    async def hgetall(self, *a: Any, **k: Any) -> Any:
+        raise ConnectionError("redis down")
+
+    async def aclose(self) -> None:
+        pass
+
+
+def health_mapping(age_s: dict[str, float | None]) -> dict[str, str]:
+    m: dict[str, str] = {}
+    for t, age in age_s.items():
+        m[f"{t}.interval_s"] = str(INTERVALS[t])
+        if age is not None:
+            m[f"{t}.last_ok_at"] = (NOW - timedelta(seconds=age)).isoformat()
+    return m
+
+
+def make(db: Any, redis: Any = None, health: dict[str, str] | None = None):
+    app = create_app(tail=False, seed=False, database_url=DEAD_DB)
+    app.state.db = db
+    app.state.redis = redis if redis is not None else fakeredis.aioredis.FakeRedis()
+    client = TestClient(app)
+    if health:
+        client.__enter__()
+        client.portal.call(
+            lambda: app.state.redis.hset("health:analytics", mapping=health)
+        )  # type: ignore[union-attr]
+    return app, client
+
+
+def fresh() -> dict[str, str]:
+    return health_mapping({t: 5.0 for t in TYPES})
+
+
+def test_anomalies_shape_and_order():
+    rows = [
+        arow("a-old", "circling", 50),
+        arow("a-new", "emergency", 10),
+        arow("e-new", "circling", 200, ended_min=30),
+        arow("e-old", "emergency", 300, ended_min=120),
+    ]
+    # the DB sorts; the API must pass that order through and flag `ended`
+    rows = [rows[1], rows[0], rows[2], rows[3]]
+    _app, c = make(FakeDb(rows), health=fresh())
+    with c:
+        body = c.get("/api/anomalies").json()
+    ids = [a["id"] for a in body["anomalies"]]
+    assert ids == ["a-new", "a-old", "e-new", "e-old"]
+    first, last = body["anomalies"][0], body["anomalies"][2]
+    assert first["ended"] is False and first["ended_at"] is None
+    assert last["ended"] is True and last["ended_at"] == pytest.approx(
+        rows[2]["ended_at"].timestamp(), abs=0.1
+    )
+    assert first["started_at"] == pytest.approx(
+        rows[0]["started_at"].timestamp(), abs=0.1
+    )
+    assert first["details"] == {"k": 1} and first["lon"] == 1.5
+    assert body["active"] == {"total": 2, "by_type": {"emergency": 1, "circling": 1}}
+    assert set(first) == {
+        "id", "type", "entity_kind", "entity_id", "label", "started_at", "updated_at",
+        "ended_at", "lon", "lat", "details", "ended",
+    }  # fmt: skip
+    assert body["ports"]["total"] == len(load_major_ports())
+
+
+def test_anomalies_query_orders_active_first_then_newest():
+    db = FakeDb()
+    _app, c = make(db, health=fresh())
+    with c:
+        c.get("/api/anomalies")
+    sql = next(s for s in db.calls if "FROM anomalies" in s and "GROUP BY" not in s)
+    flat = " ".join(sql.split())
+    assert "ended_at IS NULL OR ended_at >" in flat
+    assert "ORDER BY (ended_at IS NULL) DESC, started_at DESC" in flat
+    assert "LIMIT" in flat
+
+
+def test_anomalies_stale_when_detectors_old():
+    old = health_mapping(
+        {"emergency": 5, "circling": 7 * 60, "dark_ship": 5, "port_congestion": 5}
+    )
+    _app, c = make(FakeDb(), health=old)  # circling: 7 min > 3 x 120 s
+    with c:
+        body = c.get("/api/anomalies").json()
+    assert body["stale"] is True
+    # checked_at is the oldest last_ok_at
+    assert body["checked_at"] == pytest.approx(time.time() - 7 * 60, abs=5)
+
+    _app, c = make(FakeDb(), health=fresh())
+    with c:
+        body = c.get("/api/anomalies").json()
+    assert body["stale"] is False
+    assert body["checked_at"] == pytest.approx(time.time() - 5, abs=5)
+
+    missing = health_mapping(
+        {"emergency": 5, "circling": 5, "dark_ship": 5, "port_congestion": None}
+    )
+    _app, c = make(FakeDb(), health=missing)
+    with c:
+        assert c.get("/api/anomalies").json()["stale"] is True
+
+    _app, c = make(FakeDb(), health={})  # analytics never ran
+    with c:
+        body = c.get("/api/anomalies").json()
+    assert body["stale"] is True and body["checked_at"] is None
+
+
+def test_anomalies_stale_ignores_leftover_error_after_later_success():
+    # last_error is never cleared; only last_ok_at decides.
+    h = fresh()
+    h["circling.last_error"] = "boom"
+    h["circling.last_error_at"] = (NOW - timedelta(hours=1)).isoformat()
+    _app, c = make(FakeDb(), health=h)
+    with c:
+        assert c.get("/api/anomalies").json()["stale"] is False
+
+
+def test_anomalies_stale_unknown_when_redis_down():
+    rows = [arow("a", "circling", 5)]
+    _app, c = make(FakeDb(rows), redis=DownRedis())
+    with c:
+        res = c.get("/api/anomalies")
+    body = res.json()
+    assert res.status_code == 200
+    assert body["stale"] is None and body["checked_at"] is None
+    assert [a["id"] for a in body["anomalies"]] == ["a"]
+
+
+def test_anomalies_db_down_503():
+    _app, c = make(FakeDb(down=True), health=fresh())
+    with c:
+        res = c.get("/api/anomalies")
+        assert res.status_code == 503 and res.json() == {
+            "error": "database unavailable"
+        }
+        assert c.get("/api/ports").status_code == 503
+        assert c.get("/api/ports/NLRTM").status_code == 503
+
+
+def test_anomalies_db_failure_is_cached_not_retried_per_request():
+    db = FakeDb(down=True)
+    _app, c = make(db, health=fresh())
+    with c:
+        c.get("/api/anomalies")
+        n = len(db.calls)
+        for _ in range(3):
+            assert c.get("/api/anomalies").status_code == 503
+    assert len(db.calls) == n
+
+
+def test_anomalies_cached():
+    db = FakeDb([arow("a", "circling", 5)])
+    app, c = make(db, health=fresh())
+    with c:
+        assert c.get("/api/anomalies").status_code == 200
+        n = len(db.calls)
+        assert n > 0
+        assert c.get("/api/anomalies").status_code == 200
+        assert len(db.calls) == n
+        app.state.anomaly_cache.expire()
+        c.get("/api/anomalies")
+        assert len(db.calls) > n
+
+
+def test_ports_cached_longer_than_anomalies():
+    db = FakeDb()
+    app, c = make(db, health=fresh())
+    with c:
+        c.get("/api/ports")
+        n = len(db.calls)
+        c.get("/api/ports")
+        assert len(db.calls) == n
+    assert app.state.anomaly_cache.ttls["ports"] == 60.0
+    assert app.state.anomaly_cache.ttls["anomalies"] == 10.0
+
+
+def test_ports_without_counts_are_learning_and_unknown_code_404():
+    _app, c = make(FakeDb(), health=fresh())
+    with c:
+        body = c.get("/api/ports").json()
+        assert len(body["ports"]) == len(load_major_ports())
+        p = next(p for p in body["ports"] if p["code"] == "NLRTM")
+        assert p["n"] is None and p["at"] is None and p["baseline"] is None
+        assert p["status"] == "learning" and p["ready_at"] is None
+        assert body["stale"] is False
+        assert c.get("/api/ports/XXXXX").status_code == 404
+        # unknown code never touches the database
+    assert c.app.state.db.calls == [
+        s for s in c.app.state.db.calls if "port_counts" in s
+    ]
+
+
+def test_stats_now_has_anomaly_counts():
+    rows = [
+        arow("a", "circling", 5),
+        arow("b", "circling", 6),
+        arow("c", "emergency", 7),
+        arow("d", "emergency", 9, 3),
+    ]
+    _app, c = make(FakeDb(rows))
+    with c:
+        body = c.get("/api/stats/now").json()
+    assert body["anomalies"] == {
+        "active": 3,
+        "by_type": {"circling": 2, "emergency": 1},
+    }
+    assert "aircraft" in body and "regions" in body  # existing keys unchanged
+
+
+def test_stats_now_anomalies_null_when_db_down():
+    _app, c = make(FakeDb(down=True))
+    with c:
+        res = c.get("/api/stats/now")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["anomalies"] is None and "aircraft" in body
+
+
+def test_stats_now_anomalies_cached():
+    db = FakeDb([arow("a", "circling", 5)])
+    _app, c = make(db)
+    with c:
+        c.get("/api/stats/now")
+        n = len(db.calls)
+        c.get("/api/stats/now")
+        assert len(db.calls) == n
