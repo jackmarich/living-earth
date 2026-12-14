@@ -1,6 +1,6 @@
 import type { Kind } from '../live/protocol'
 import { ALTITUDE_LEGEND, DEPTH_LEGEND, FIRE_LEGEND, STORM_LEGEND, VESSEL_LEGEND } from '../layers/colors'
-import { ANOMALY_NAME, ANOMALY_TYPES, anomalyCss } from '../anomalies/model'
+import { ANOMALY_NAME, ANOMALY_SHORT_NAME, ANOMALY_TYPES, anomalyCss } from '../anomalies/model'
 import { fmtCount } from './format'
 import { STORM_EMPTY_TEXT, stormCountText } from './stormInfo'
 
@@ -134,9 +134,9 @@ export function LayersPanel({
           {unusual.on && (
             <ul className="legend cats" aria-label="Unusual activity types">
               {ANOMALY_TYPES.map((t) => (
-                <li key={t}>
+                <li key={t} title={ANOMALY_NAME[t]}>
                   <i style={{ background: anomalyCss(t) }} aria-hidden="true" />
-                  {ANOMALY_NAME[t]}
+                  {ANOMALY_SHORT_NAME[t]}
                 </li>
               ))}
             </ul>

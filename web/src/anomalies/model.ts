@@ -73,6 +73,14 @@ export const ANOMALY_NAME: Record<AnomalyType, string> = {
   port_congestion: 'Port congestion',
 }
 
+/** Short names for the two-column Layers legend, where the full names don't fit. */
+export const ANOMALY_SHORT_NAME: Record<AnomalyType, string> = {
+  emergency: 'Emergency',
+  circling: 'Circling',
+  dark_ship: 'Gone dark',
+  port_congestion: 'Busy port',
+}
+
 export const ANOMALY_TYPES = Object.keys(ANOMALY_NAME) as AnomalyType[]
 
 export const anomalyCss = (t: AnomalyType) => `rgb(${ANOMALY_COLOR[t].join(' ')})`

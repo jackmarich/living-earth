@@ -797,7 +797,8 @@ a {
   list-style: none;
   margin: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, …): a long label is cut with … rather than pushing past the panel edge */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px 10px;
   font-size: 10.5px;
   color: var(--dim);
@@ -806,7 +807,10 @@ a {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .legend.cats i {
   width: 7px;
