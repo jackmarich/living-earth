@@ -15,10 +15,11 @@ import { STORM_LAYER_ID, stormLayers, type StormData } from '../layers/stormLaye
 import { ANOMALY_CORE_LAYER_ID, ANOMALY_LAYER_ID, anomalyLayers } from '../layers/anomalyLayer'
 import {
   ANOMALIES_POLL_MS,
-  detectionLive,
+  liveTypes,
   unusualCountText,
   type AnomaliesResponse,
   type Anomaly,
+  type AnomalyType,
 } from '../anomalies/model'
 import { Header } from '../ui/Header'
 import { LayersPanel } from '../ui/LayersPanel'
@@ -299,10 +300,12 @@ export function GlobePage() {
     [st, active.data, stVersion, showSt, stSelected],
   )
   const anomalyList = useMemo(() => anomalies.data?.anomalies ?? [], [anomalies.data])
-  // Stale, unknown or failed: markers are dim and static, durations stop at the last check.
-  const anomaliesLive = detectionLive(anomalies.data, anomalies.error)
+  // Per type: a stale or unknown detector's markers are dim and static, and its durations
+  // stop at the last check; the others stay live. Keyed by string so the memo is stable.
+  const liveKey = liveTypes(anomalies.data, anomalies.error).join(',')
+  const anomaliesLive = useMemo(() => (liveKey ? (liveKey.split(',') as AnomalyType[]) : []), [liveKey])
   const unusualLayers = useMemo(
-    () => anomalyLayers({ anomalies: anomalyList, visible: showUnusual, replaying, live: anomaliesLive }),
+    () => anomalyLayers({ anomalies: anomalyList, visible: showUnusual, replaying, liveTypes: anomaliesLive }),
     [anomalyList, showUnusual, replaying, anomaliesLive],
   )
   // Fires (on the ground) under storm cones and tracks under quakes under ships
@@ -353,7 +356,7 @@ export function GlobePage() {
             error={entity.error}
             nowSec={nowSec}
             anomalies={replaying ? [] : anomalyList}
-            anomaliesLive={anomaliesLive}
+            liveTypes={anomaliesLive}
             onClose={() => setSelection(null)}
           />
         )}

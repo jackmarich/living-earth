@@ -21,6 +21,8 @@ function an(id: string, type: AnomalyType, ended = false): Anomaly {
   }
 }
 
+const ALL: AnomalyType[] = ['emergency', 'circling', 'dark_ship', 'port_congestion']
+
 const list = [
   an('a', 'emergency'),
   an('b', 'circling'),
@@ -31,7 +33,7 @@ const list = [
 
 describe('anomalyLayers', () => {
   it('draws only active anomalies, in the pulsing layer and the static core', () => {
-    const layers = anomalyLayers({ anomalies: list, visible: true, replaying: false, live: true })
+    const layers = anomalyLayers({ anomalies: list, visible: true, replaying: false, liveTypes: ALL })
     expect(layers.length).toBe(2)
     const main = layers.find((l) => l.id === ANOMALY_LAYER_ID)!
     expect((main.props.data as Anomaly[]).map((a) => a.id)).toEqual(['a', 'b', 'c', 'd'])
@@ -40,22 +42,22 @@ describe('anomalyLayers', () => {
   })
 
   it('is empty when hidden or replaying', () => {
-    expect(anomalyLayers({ anomalies: list, visible: false, replaying: false, live: true })).toEqual([])
-    expect(anomalyLayers({ anomalies: list, visible: true, replaying: true, live: true })).toEqual([])
+    expect(anomalyLayers({ anomalies: list, visible: false, replaying: false, liveTypes: ALL })).toEqual([])
+    expect(anomalyLayers({ anomalies: list, visible: true, replaying: true, liveTypes: ALL })).toEqual([])
   })
 
   it('is empty without data', () => {
-    expect(anomalyLayers({ anomalies: [], visible: true, replaying: false, live: true })).toEqual([])
+    expect(anomalyLayers({ anomalies: [], visible: true, replaying: false, liveTypes: ALL })).toEqual([])
   })
 
   it('colors each ring by type', () => {
-    const main: Layer = anomalyLayers({ anomalies: list, visible: true, replaying: false, live: true })[0]
+    const main: Layer = anomalyLayers({ anomalies: list, visible: true, replaying: false, liveTypes: ALL })[0]
     const color = (main.props as ScatterplotLayerProps<Anomaly>).getLineColor as unknown as (a: Anomaly) => number[]
     for (const a of list.slice(0, 4)) expect(color(a).slice(0, 3)).toEqual(ANOMALY_COLOR[a.type])
   })
 
   it('when detection is not live, draws dim static markers and no pulsing ring', () => {
-    const layers = anomalyLayers({ anomalies: list, visible: true, replaying: false, live: false })
+    const layers = anomalyLayers({ anomalies: list, visible: true, replaying: false, liveTypes: [] })
     expect(layers.map((l) => l.id)).toEqual([ANOMALY_CORE_LAYER_ID])
     const core = layers[0]
     expect(core.props.extensions ?? []).toEqual([])
@@ -64,10 +66,21 @@ describe('anomalyLayers', () => {
     const props = core.props as ScatterplotLayerProps<Anomaly>
     const line = props.getLineColor as unknown as (a: Anomaly) => number[]
     const fill = props.getFillColor as unknown as (a: Anomaly) => number[]
-    const liveCore = anomalyLayers({ anomalies: list, visible: true, replaying: false, live: true })
-      .find((l) => l.id === ANOMALY_CORE_LAYER_ID)!.props as ScatterplotLayerProps<Anomaly>
+    const liveLayers = anomalyLayers({ anomalies: list, visible: true, replaying: false, liveTypes: ALL })
+    const liveCore = liveLayers.find((l) => l.id === ANOMALY_CORE_LAYER_ID)!.props as ScatterplotLayerProps<Anomaly>
     const liveLine = liveCore.getLineColor as unknown as (a: Anomaly) => number[]
     expect(line(list[0])[3]).toBeLessThan(liveLine(list[0])[3])
     expect(fill(list[0])[3]).toBeLessThan(70)
+  })
+
+  it('only paused types are dim: live types keep pulsing', () => {
+    const liveTypes: AnomalyType[] = ['emergency', 'circling']
+    const layers = anomalyLayers({ anomalies: list, visible: true, replaying: false, liveTypes })
+    const pulse = layers.find((l) => l.id === ANOMALY_LAYER_ID)!
+    expect((pulse.props.data as Anomaly[]).map((a) => a.id)).toEqual(['a', 'b'])
+    const core = layers.find((l) => l.id === ANOMALY_CORE_LAYER_ID)!
+    expect((core.props.data as Anomaly[]).map((a) => a.id)).toEqual(['a', 'b', 'c', 'd'])
+    const line = (core.props as ScatterplotLayerProps<Anomaly>).getLineColor as unknown as (a: Anomaly) => number[]
+    expect(line(list[2])[3]).toBeLessThan(line(list[0])[3])
   })
 })

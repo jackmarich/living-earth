@@ -2,12 +2,13 @@
  * Unusual activity: a pulsing ring per active anomaly (PulseExtension) over a
  * static inner ring, so a marker stays visible between pulses. Ended episodes
  * are not drawn; during a replay the layer is hidden (anomalies are live-only).
- * When detection is not live (detectors stale or unknown, or the poll failed)
- * the markers are drawn dim and static: no pulsing ring, so nothing looks live.
+ * Each marker is judged by its own type: when that detector is not live (stale or
+ * unknown, or the poll failed) it is drawn dim and static, with no pulsing ring,
+ * so nothing looks live; markers of live types keep pulsing.
  */
 import type { Layer } from '@deck.gl/core'
 import { ScatterplotLayer } from '@deck.gl/layers'
-import { ANOMALY_COLOR, type Anomaly } from '../anomalies/model'
+import { ANOMALY_COLOR, type Anomaly, type AnomalyType } from '../anomalies/model'
 import { NO_DEPTH } from './motionLayer'
 import { PulseExtension } from './pulse'
 
@@ -21,8 +22,8 @@ export interface AnomalyLayerOptions {
   anomalies: Anomaly[]
   visible: boolean
   replaying: boolean
-  /** detectionLive(): false draws dim, static markers. */
-  live: boolean
+  /** liveTypes(): anomalies of any other type are drawn dim and static. */
+  liveTypes: readonly AnomalyType[]
 }
 
 type RGBA = [number, number, number, number]
@@ -36,6 +37,9 @@ export function anomalyLayers(o: AnomalyLayerOptions): Layer[] {
   if (!o.visible || o.replaying) return []
   const data = o.anomalies.filter((a) => !a.ended && Number.isFinite(a.lon) && Number.isFinite(a.lat))
   if (data.length === 0) return []
+  const live = (a: Anomaly) => o.liveTypes.includes(a.type)
+  const pulsing = data.filter(live)
+  const key = o.liveTypes.join(',')
   const core = new ScatterplotLayer<Anomaly>({
     id: ANOMALY_CORE_LAYER_ID,
     data,
@@ -46,18 +50,18 @@ export function anomalyLayers(o: AnomalyLayerOptions): Layer[] {
     lineWidthUnits: 'pixels',
     getPosition: position,
     getRadius: 7,
-    getFillColor: o.live ? fillColor : dimFillColor,
-    getLineColor: o.live ? lineColor : dimLineColor,
+    getFillColor: (a) => (live(a) ? fillColor(a) : dimFillColor(a)),
+    getLineColor: (a) => (live(a) ? lineColor(a) : dimLineColor(a)),
     getLineWidth: 2,
     parameters: NO_DEPTH,
-    updateTriggers: { getFillColor: o.live, getLineColor: o.live },
+    updateTriggers: { getFillColor: key, getLineColor: key },
   })
-  if (!o.live) return [core]
+  if (pulsing.length === 0) return [core]
   return [
     core,
     new ScatterplotLayer<Anomaly>({
       id: ANOMALY_LAYER_ID,
-      data,
+      data: pulsing,
       pickable: true,
       stroked: true,
       filled: false,

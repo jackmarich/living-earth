@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import {
   anomalyCss,
   anomalyDuration,
-  detectionLive,
+  liveTypes,
   learningText,
   unusualCountText,
   unusualStatusText,
@@ -157,20 +157,20 @@ function UnusualList({
   const status = unusualStatusText(data, error, nowSec)
   const learning = learningText(data)
   const active = (data?.anomalies ?? []).filter((a) => !a.ended).sort((a, b) => b.started_at - a.started_at)
-  const live = detectionLive(data, error)
+  const live = liveTypes(data, error)
   return (
     <>
       {status && <p className="warn small unusual-status">{status}</p>}
       {!data && !status && <p className="dim small">{error ? 'Detection status unknown' : 'Loading…'}</p>}
-      {data && active.length === 0 && !status && <p className="dim small">Nothing unusual right now.</p>}
+      {data && active.length === 0 && live.length > 0 && <p className="dim small">Nothing unusual right now.</p>}
       {active.length > 0 && (
         <ul className="unusual-list">
           {active.map((a) => (
             <li key={a.id}>
               <button type="button" className="unusual-item" disabled={disabled} onClick={() => onSelect(a)}>
                 <i style={{ background: anomalyCss(a.type) }} aria-hidden="true" />
-                <span className="ulabel">{a.label}</span>
-                <span className="dim mono small">{anomalyDuration(a, nowSec, live)}</span>
+                <span className="ulabel" title={a.label}>{a.label}</span>
+                <span className="dim mono small">{anomalyDuration(a, nowSec, live.includes(a.type))}</span>
               </button>
             </li>
           ))}

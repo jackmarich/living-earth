@@ -180,7 +180,7 @@ Create two HTTP(s) monitors, 5 min interval, email alert to you:
   | **Total** | **3,648 MB** |
 
 - `/api/status` lists the four detectors under `components`; `/api/healthz` ignores analytics, so a stopped detector shows as "Detection paused" in the UI without failing the API's health.
-- Check after deploy: `curl -s https://<your-domain>/api/status` shows each detector with a recent `last_ok_at`; `/api/anomalies` answers with `stale: false`; `/api/ports` lists 55 ports, all `learning` for the first 72 hours.
+- Check after deploy: `curl -s https://<your-domain>/api/status` shows each detector with a recent `last_ok_at`; `/api/anomalies` answers with every `stale_types` value `false`; `/api/ports` lists 55 ports, all `learning` for the first 72 hours.
 
 ## Running the prod stack locally
 

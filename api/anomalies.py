@@ -126,33 +126,38 @@ def _parse_time(v: Any) -> float | None:
     return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
 
 
-def judge_health(h: dict[str, str], now: float) -> tuple[bool, float | None]:
-    """(stale, checked_at). Only `last_ok_at` counts: `last_error` is never cleared
-    after a later success, so it says nothing about the present."""
-    stale, oks = False, []
+def judge_health(
+    h: dict[str, str], now: float
+) -> tuple[dict[str, bool], dict[str, float | None]]:
+    """(stale_types, checked_at_types), one entry per detector. A detector is stale
+    when its `last_ok_at` is missing or older than STALE_FACTOR intervals. Only
+    `last_ok_at` counts: `last_error` is never cleared after a later success, so it
+    says nothing about the present. Judged per type so one failing detector (dark
+    ships while the vessel feed is down) doesn't pause the others."""
+    stale: dict[str, bool] = {}
+    checked: dict[str, float | None] = {}
     for d in DETECTORS:
         ok = _parse_time(h.get(f"{d}.last_ok_at"))
         try:
             interval = float(h[f"{d}.interval_s"])
         except (KeyError, ValueError):
             interval = None
-        if ok is None or interval is None or now - ok > STALE_FACTOR * interval:
-            stale = True
-        if ok is not None:
-            oks.append(ok)
-    return stale, (round(min(oks), 1) if oks else None)
+        stale[d] = ok is None or interval is None or now - ok > STALE_FACTOR * interval
+        checked[d] = None if ok is None else round(ok, 1)
+    return stale, checked
 
 
 async def _build_health(redis: Any) -> dict[str, Any]:
-    """stale / checked_at; both null when Redis is down or slow."""
+    """stale_types / checked_at_types; every value null when Redis is down or slow."""
     try:
         async with asyncio.timeout(REDIS_TIMEOUT_S):
             raw = await redis.hgetall(HEALTH_KEY)
     except Exception as exc:  # noqa: BLE001
         log.warning("anomalies: Redis unavailable (%s: %s)", type(exc).__name__, exc)
-        return {"stale": None, "checked_at": None}
+        unknown = dict.fromkeys(DETECTORS)
+        return {"stale_types": unknown, "checked_at_types": dict(unknown)}
     stale, checked = judge_health(_hash(raw), time.time())
-    return {"stale": stale, "checked_at": checked}
+    return {"stale_types": stale, "checked_at_types": checked}
 
 
 async def _build_ports(db: Db) -> list[dict[str, Any]]:
@@ -230,7 +235,7 @@ async def ports(request: Request) -> Any:
     except Exception as exc:  # noqa: BLE001
         log.debug("request failed (%s: %s)", type(exc).__name__, exc)
         return _db_down()
-    return {"ports": rows, "stale": health["stale"]}
+    return {"ports": rows, "stale": health["stale_types"]["port_congestion"]}
 
 
 @router.get("/ports/{code}", response_model=None)
@@ -248,7 +253,7 @@ async def port(code: str, request: Request) -> Any:
     return {
         **row,
         "history": [[_epoch(h["at"]), h["n"]] for h in hist],
-        "stale": health["stale"],
+        "stale": health["stale_types"]["port_congestion"],
     }
 
 

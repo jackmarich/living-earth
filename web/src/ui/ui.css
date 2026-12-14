@@ -1074,6 +1074,8 @@ a {
   margin: 0;
   padding: 0;
   display: grid;
+  /* minmax(0, …) lets long labels ellipsize instead of widening the panel */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .unusual-item {

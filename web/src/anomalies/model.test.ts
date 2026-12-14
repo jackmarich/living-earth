@@ -5,7 +5,7 @@ import {
   anomalyCaveat,
   anomalyDuration,
   anomalySummary,
-  detectionLive,
+  liveTypes,
   fmtFor,
   learningText,
   portStatusText,
@@ -36,12 +36,16 @@ function an(over: Partial<Anomaly>): Anomaly {
   }
 }
 
+const FRESH = { emergency: false, circling: false, dark_ship: false, port_congestion: false }
+const ALL_STALE = { emergency: true, circling: true, dark_ship: true, port_congestion: true }
+const UNKNOWN = { emergency: null, circling: null, dark_ship: null, port_congestion: null }
+
 function resp(over: Partial<AnomaliesResponse> = {}): AnomaliesResponse {
   return {
     anomalies: [an({})],
     active: { total: 1, by_type: { circling: 1 } },
-    stale: false,
-    checked_at: NOW - 20,
+    stale_types: { ...FRESH },
+    checked_at_types: { emergency: NOW - 20, circling: NOW - 30, dark_ship: NOW - 40, port_congestion: NOW - 50 },
     ports: { learning: 0, total: 40, ready_at: null },
     ...over,
   }
@@ -96,13 +100,18 @@ describe('anomalySummary', () => {
   })
 })
 
-describe('detectionLive', () => {
-  it('is live only for a fresh, error-free response with stale false', () => {
-    expect(detectionLive(resp(), null)).toBe(true)
-    expect(detectionLive(resp({ stale: true }), null)).toBe(false)
-    expect(detectionLive(resp({ stale: null }), null)).toBe(false)
-    expect(detectionLive(resp(), 'HTTP 503')).toBe(false)
-    expect(detectionLive(null, null)).toBe(false)
+describe('liveTypes', () => {
+  it('lists the types whose detector is fresh', () => {
+    expect(liveTypes(resp(), null)).toEqual(['emergency', 'circling', 'dark_ship', 'port_congestion'])
+    expect(liveTypes(resp({ stale_types: { ...FRESH, dark_ship: true } }), null)).toEqual([
+      'emergency',
+      'circling',
+      'port_congestion',
+    ])
+    expect(liveTypes(resp({ stale_types: ALL_STALE }), null)).toEqual([])
+    expect(liveTypes(resp({ stale_types: UNKNOWN }), null)).toEqual([])
+    expect(liveTypes(resp(), 'HTTP 503')).toEqual([])
+    expect(liveTypes(null, null)).toEqual([])
   })
 })
 
@@ -110,9 +119,9 @@ describe('anomalyDuration', () => {
   it('runs to now while live', () => {
     expect(anomalyDuration(an({}), NOW, true)).toBe('for 18 min')
   })
-  it('stops at the last update when detection is paused or unknown', () => {
+  it('stops at the last update when detection is paused or unknown, without a suffix', () => {
     const a = an({ started_at: NOW - 14 * 3600, updated_at: NOW - 13 * 3600 })
-    expect(anomalyDuration(a, NOW, false)).toBe('for 1 h, as of last check')
+    expect(anomalyDuration(a, NOW, false)).toBe('for 1 h')
   })
   it('an ended one runs to its end either way', () => {
     const a = an({ ended: true, ended_at: NOW - 600, updated_at: NOW - 700 })
@@ -148,23 +157,41 @@ describe('unusualCountText', () => {
     expect(unusualCountText(false, resp(), null)).toBe('off')
     expect(unusualCountText(true, null, null)).toBe('—')
     expect(unusualCountText(true, resp(), 'HTTP 503')).toBe('—')
-    expect(unusualCountText(true, resp({ stale: true }), null)).toBe('—')
-    expect(unusualCountText(true, resp({ stale: null }), null)).toBe('—')
+    expect(unusualCountText(true, resp({ stale_types: ALL_STALE }), null)).toBe('—')
+    expect(unusualCountText(true, resp({ stale_types: UNKNOWN }), null)).toBe('—')
     expect(unusualCountText(true, resp({ active: { total: 0, by_type: {} } }), null)).toBe('none')
     expect(unusualCountText(true, resp({ active: { total: 3, by_type: {} } }), null)).toBe('3')
+  })
+  it('counts normally while at least one rule is live', () => {
+    const partial = { ...ALL_STALE, emergency: false }
+    expect(unusualCountText(true, resp({ stale_types: partial, active: { total: 2, by_type: {} } }), null)).toBe('2')
+    expect(unusualCountText(true, resp({ stale_types: partial, active: { total: 0, by_type: {} } }), null)).toBe(
+      'none',
+    )
   })
 })
 
 describe('unusualStatusText', () => {
-  it('says paused, unknown, or nothing', () => {
-    expect(unusualStatusText(resp({ stale: true, checked_at: NOW - 14 * 60 }), null, NOW)).toBe(
-      'Detection paused · last check 14 min ago',
+  it('says paused only when every rule is paused, once, with the time note', () => {
+    const checked = { emergency: NOW - 20 * 60, circling: NOW - 14 * 60, dark_ship: null, port_congestion: null }
+    expect(unusualStatusText(resp({ stale_types: ALL_STALE, checked_at_types: checked }), null, NOW)).toBe(
+      'Detection paused · times as of last check, 14 min ago',
     )
-    expect(unusualStatusText(resp({ stale: true, checked_at: null }), null, NOW)).toBe('Detection paused')
-    expect(unusualStatusText(resp({ checked_at: NOW - 14 * 60 }), 'HTTP 500', NOW)).toBe(
-      'Detection paused · last check 14 min ago',
+    expect(unusualStatusText(resp({ stale_types: ALL_STALE, checked_at_types: UNKNOWN }), null, NOW)).toBe(
+      'Detection paused',
     )
-    expect(unusualStatusText(resp({ stale: null, checked_at: null }), null, NOW)).toBe('Detection status unknown')
+    expect(unusualStatusText(resp({ checked_at_types: checked }), 'HTTP 500', NOW)).toBe(
+      'Detection paused · times as of last check, 14 min ago',
+    )
+  })
+  it('names the paused rule types when only some are paused', () => {
+    const r = resp({ stale_types: { ...FRESH, dark_ship: true, port_congestion: true } })
+    expect(unusualStatusText(r, null, NOW)).toBe('Paused: gone dark, port congestion · times as of last check')
+  })
+  it('says unknown when Redis is down, and nothing when all is live', () => {
+    expect(unusualStatusText(resp({ stale_types: UNKNOWN, checked_at_types: UNKNOWN }), null, NOW)).toBe(
+      'Detection status unknown · times as of last check',
+    )
     expect(unusualStatusText(resp(), null, NOW)).toBeNull()
     expect(unusualStatusText(null, null, NOW)).toBeNull()
   })

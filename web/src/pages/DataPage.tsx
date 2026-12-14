@@ -490,6 +490,7 @@ export function DataPage() {
             flagged until the feed has had at least that many in every {minutes(F.VESSEL_FEED_SLICE_S)} of the last{' '}
             {hours(F.DARK_MIN_SILENCE_S)}, so an outage on our side is not blamed on the ships. Alerts already open
             are kept as they were, and the <a href="/status">status page</a> shows the rule as failing until then.
+            The other rules carry on: on the globe only this rule's markers stop pulsing.
           </p>
 
           <h3>Port congestion</h3>

@@ -633,6 +633,15 @@ async def test_dark_ship_feed_gap_in_the_last_two_hours_quiet(conn, monkeypatch)
         await dark(conn)
 
 
+async def test_dark_ship_feed_gap_just_before_recent_window_quiet(conn, monkeypatch):
+    monkeypatch.setattr("analytics.dark_ship.VESSEL_FEED_MIN_RECENT", 5)
+    await seed_dark(conn)
+    # slice 0 comes from recent_vessels; a gap 30-60 min ago is still caught
+    await store_events(conn, feed_history(5, [600, 4200, 6000]))
+    with pytest.raises(VesselFeedDown, match="30-60 min ago: 0 ships < 5"):
+        await dark(conn)
+
+
 async def test_dark_ship_near_port_quiet(conn):
     at = (RTM.lon, RTM.lat + 10 / 111.19)  # 10 km north of Rotterdam
     await seed_dark(conn, at=at)

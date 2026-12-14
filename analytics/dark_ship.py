@@ -76,16 +76,16 @@ ORDER BY c.entity_id
 """
 
 
-# Ships seen in each VESSEL_FEED_SLICE_S slice of the last DARK_MIN_SILENCE_S (slice
-# 0 is the newest). A range read on positions_kind_time_idx, run only after the
-# cheap recent_vessels check passed.
+# Ships seen in each VESSEL_FEED_SLICE_S slice of the last DARK_MIN_SILENCE_S, oldest
+# slices only: slice 0 (the newest) is the recent_vessels window, already checked.
+# A range read on positions_kind_time_idx, run only after that cheap check passed.
 FEED_SQL = """
 SELECT floor(extract(epoch FROM $1::timestamptz - observed_at) / $3::float8)::int AS slice,
        count(DISTINCT entity_id) AS n
 FROM positions
 WHERE kind = 'vessel'
   AND observed_at > $1::timestamptz - make_interval(secs => $2::float8)
-  AND observed_at <= $1::timestamptz
+  AND observed_at <= $1::timestamptz - make_interval(secs => $3::float8)
 GROUP BY 1
 """
 
@@ -102,7 +102,7 @@ async def require_feed_healthy(conn: Any, now: datetime) -> None:
     )
     seen = {r["slice"]: r["n"] for r in rows}
     step = int(VESSEL_FEED_SLICE_S // 60)
-    for i in range(int(DARK_MIN_SILENCE_S // VESSEL_FEED_SLICE_S)):
+    for i in range(1, int(DARK_MIN_SILENCE_S // VESSEL_FEED_SLICE_S)):
         n = seen.get(i, 0)
         if n < VESSEL_FEED_MIN_RECENT:
             raise VesselFeedDown(

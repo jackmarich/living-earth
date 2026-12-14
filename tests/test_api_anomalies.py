@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -152,34 +153,60 @@ def test_anomalies_query_orders_active_first_then_newest():
     assert "LIMIT" in flat
 
 
-def test_anomalies_stale_when_detectors_old():
+ALL_FALSE = {t: False for t in TYPES}
+
+
+def test_anomalies_stale_per_type():
     old = health_mapping(
         {"emergency": 5, "circling": 7 * 60, "dark_ship": 5, "port_congestion": 5}
     )
     _app, c = make(FakeDb(), health=old)  # circling: 7 min > 3 x 120 s
     with c:
         body = c.get("/api/anomalies").json()
-    assert body["stale"] is True
-    # checked_at is the oldest last_ok_at
-    assert body["checked_at"] == pytest.approx(time.time() - 7 * 60, abs=5)
+    assert body["stale_types"] == {**ALL_FALSE, "circling": True}
+    assert "stale" not in body and "checked_at" not in body  # per type only
+    ck = body["checked_at_types"]
+    assert ck["circling"] == pytest.approx(time.time() - 7 * 60, abs=5)
+    assert ck["emergency"] == pytest.approx(time.time() - 5, abs=5)
 
     _app, c = make(FakeDb(), health=fresh())
     with c:
-        body = c.get("/api/anomalies").json()
-    assert body["stale"] is False
-    assert body["checked_at"] == pytest.approx(time.time() - 5, abs=5)
+        assert c.get("/api/anomalies").json()["stale_types"] == ALL_FALSE
 
     missing = health_mapping(
         {"emergency": 5, "circling": 5, "dark_ship": 5, "port_congestion": None}
     )
     _app, c = make(FakeDb(), health=missing)
     with c:
-        assert c.get("/api/anomalies").json()["stale"] is True
+        body = c.get("/api/anomalies").json()
+    assert body["stale_types"] == {**ALL_FALSE, "port_congestion": True}
+    assert body["checked_at_types"]["port_congestion"] is None
 
     _app, c = make(FakeDb(), health={})  # analytics never ran
     with c:
         body = c.get("/api/anomalies").json()
-    assert body["stale"] is True and body["checked_at"] is None
+    assert body["stale_types"] == {t: True for t in TYPES}
+    assert body["checked_at_types"] == {t: None for t in TYPES}
+
+
+def test_ports_stale_follows_port_congestion_only():
+    h = health_mapping(
+        {"emergency": 5, "circling": 5, "dark_ship": 3600, "port_congestion": 5}
+    )
+    _app, c = make(FakeDb(), health=h)
+    with c:
+        assert c.get("/api/ports").json()["stale"] is False
+        assert c.get("/api/ports/NLRTM").json()["stale"] is False
+    h = health_mapping(
+        {"emergency": 5, "circling": 5, "dark_ship": 5, "port_congestion": 3 * 3600}
+    )
+    _app, c = make(FakeDb(), health=h)
+    with c:
+        assert c.get("/api/ports").json()["stale"] is True
+        assert c.get("/api/ports/NLRTM").json()["stale"] is True
+    _app, c = make(FakeDb(), redis=DownRedis())
+    with c:
+        assert c.get("/api/ports/NLRTM").json()["stale"] is None
 
 
 def test_anomalies_stale_ignores_leftover_error_after_later_success():
@@ -189,7 +216,7 @@ def test_anomalies_stale_ignores_leftover_error_after_later_success():
     h["circling.last_error_at"] = (NOW - timedelta(hours=1)).isoformat()
     _app, c = make(FakeDb(), health=h)
     with c:
-        assert c.get("/api/anomalies").json()["stale"] is False
+        assert c.get("/api/anomalies").json()["stale_types"] == ALL_FALSE
 
 
 def test_anomalies_stale_unknown_when_redis_down():
@@ -199,8 +226,70 @@ def test_anomalies_stale_unknown_when_redis_down():
         res = c.get("/api/anomalies")
     body = res.json()
     assert res.status_code == 200
-    assert body["stale"] is None and body["checked_at"] is None
+    assert body["stale_types"] == {t: None for t in TYPES}
+    assert body["checked_at_types"] == {t: None for t in TYPES}
     assert [a["id"] for a in body["anomalies"]] == ["a"]
+
+
+async def test_dark_ship_feed_down_leaves_aircraft_detectors_live():
+    """The real loop: dark_ship fails with VesselFeedDown, emergency and circling
+    succeed; the health the API builds from Redis is stale for dark_ship only."""
+    import analytics.main as am
+    from analytics.detector import Detector, VesselFeedDown
+    from api.anomalies import _build_health
+
+    redis = fakeredis.aioredis.FakeRedis()
+
+    class Conn:
+        @contextlib.asynccontextmanager
+        async def transaction(self):
+            yield
+
+        async def execute(self, sql: str, *args: Any) -> None:
+            pass
+
+    class FakePool:
+        @contextlib.asynccontextmanager
+        async def acquire(self):
+            yield Conn()
+
+    async def ok(conn, now):
+        return []
+
+    async def feed_down(conn, now):
+        raise VesselFeedDown("recent_vessels has 12 rows < 5000")
+
+    async def run(det):
+        stop = asyncio.Event()
+
+        async def sleep(s):
+            stop.set()
+
+        await am.run_detector(
+            det, FakePool(), redis, asyncio.Lock(), stop,
+            sleep=sleep, utcnow=lambda: datetime.now(UTC),
+        )  # fmt: skip
+
+    orig = am.reconcile
+
+    async def no_reconcile(*a, **k):
+        return None
+
+    am.reconcile = no_reconcile
+    try:
+        await run(Detector("emergency", 60.0, ok))
+        await run(Detector("circling", 120.0, ok))
+        await run(Detector("dark_ship", 300.0, feed_down))
+        await run(Detector("port_congestion", 900.0, ok))
+    finally:
+        am.reconcile = orig
+    h = await _build_health(redis)
+    assert h["stale_types"] == {
+        "emergency": False,
+        "circling": False,
+        "dark_ship": True,
+        "port_congestion": False,
+    }
 
 
 def test_anomalies_db_down_503():
@@ -259,7 +348,7 @@ def test_ports_without_counts_are_learning_and_unknown_code_404():
         p = next(p for p in body["ports"] if p["code"] == "NLRTM")
         assert p["n"] is None and p["at"] is None and p["baseline"] is None
         assert p["status"] == "learning" and p["ready_at"] is None
-        assert body["stale"] is False
+        assert body["stale"] is False  # port_congestion is fresh
         before = len(c.app.state.db.calls)
         assert c.get("/api/ports/XXXXX").status_code == 404
         assert len(c.app.state.db.calls) == before  # unknown code: no DB work

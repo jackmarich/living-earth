@@ -29,9 +29,10 @@ export interface Anomaly {
 export interface AnomaliesResponse {
   anomalies: Anomaly[]
   active: { total: number; by_type: Partial<Record<AnomalyType, number>> }
-  /** true: detectors stopped; null: unknown (Redis down). */
-  stale: boolean | null
-  checked_at: number | null
+  /** Per detector: true when it stopped succeeding; null when unknown (Redis down). */
+  stale_types: Record<AnomalyType, boolean | null>
+  /** Per detector: its last successful run, epoch seconds; null if never or unknown. */
+  checked_at_types: Record<AnomalyType, number | null>
   /** null when the port summary failed. */
   ports: { learning: number; total: number; ready_at: number | null } | null
 }
@@ -94,12 +95,14 @@ const rounded = (v: unknown): string => {
 }
 
 /**
- * Detection is live only when the last poll worked and the API says the detectors
- * are fresh. Otherwise (stale true, unknown null, or a failed poll) the list is
- * as of the last check: durations stop there and markers do not pulse.
+ * The rule types whose detector is live: the last poll worked and the API says that
+ * detector is fresh. Each anomaly is judged by its own type, so dark ships pausing
+ * (vessel feed down) leaves a 7700 live. Anomalies of other types are as of the
+ * last check: durations stop there and markers do not pulse.
  */
-export function detectionLive(r: AnomaliesResponse | null, error: string | null): boolean {
-  return r != null && r.stale === false && !error
+export function liveTypes(r: AnomaliesResponse | null, error: string | null): AnomalyType[] {
+  if (!r || error) return []
+  return ANOMALY_TYPES.filter((t) => r.stale_types?.[t] === false)
 }
 
 const AS_OF = ', as of last check'
@@ -110,14 +113,15 @@ function runSec(a: Anomaly, nowSec: number, live: boolean): number {
   return Math.max(0, end - a.started_at)
 }
 
-/** "for 12 min", or "for 12 min, as of last check" when detection is not live. */
+/** "for 12 min". When not live it stops at the last check; the list says so once. */
 export function anomalyDuration(a: Anomaly, nowSec: number, live: boolean): string {
-  return fmtFor(runSec(a, nowSec, live)) + (live || a.ended ? '' : AS_OF)
+  return fmtFor(runSec(a, nowSec, live))
 }
 
+/** The detail-panel sentence; when not live it ends ", as of last check" (there is room). */
 export function anomalySummary(a: Anomaly, nowSec: number, live = true): string {
   const d = a.details
-  const dur = anomalyDuration(a, nowSec, live)
+  const dur = anomalyDuration(a, nowSec, live) + (live || a.ended ? '' : AS_OF)
   switch (a.type) {
     case 'circling':
       return `Circling ${dur} — ${rounded(d.path_km)} km flown within ${rounded(d.radius_km)} km`
@@ -131,7 +135,7 @@ export function anomalySummary(a: Anomaly, nowSec: number, live = true): string 
 }
 
 const CAVEAT: Record<AnomalyType, string> = {
-  emergency: 'Pilots sometimes set these codes by mistake, and they are often cleared within minutes.',
+  emergency: 'Pilots sometimes set these codes by mistake, or pass through one while changing code.',
   circling: 'Often a holding pattern, a survey or training flight, or a police or rescue aircraft.',
   dark_ship: 'The ship may have switched off AIS, or it may simply have left receiver range.',
   port_congestion:
@@ -153,21 +157,34 @@ const PORT_STATUS: Record<PortRow['status'], string> = {
 
 export const portStatusText = (s: PortRow['status']): string => PORT_STATUS[s] ?? DASH
 
-/** Count shown next to the layer toggle. Paused or unknown detection is "—", never "none". */
+const isUnknown = (r: AnomaliesResponse) => ANOMALY_TYPES.some((t) => r.stale_types?.[t] == null)
+
+/** Count shown next to the layer toggle. All paused or unknown is "—", never "none". */
 export function unusualCountText(on: boolean, r: AnomaliesResponse | null, error: string | null): string {
   if (!on) return 'off'
-  if (!r || error || r.stale !== false) return DASH
+  if (!r || error || isUnknown(r) || liveTypes(r, error).length === 0) return DASH
   return r.active.total === 0 ? 'none' : String(r.active.total)
 }
 
+const TIMES = 'times as of last check'
+
+/**
+ * One line above the list. All paused (or the poll failed): "Detection paused".
+ * Redis down: "Detection status unknown". Some paused: "Paused: gone dark, ...".
+ * Each carries the note that the list's times stop at the last check.
+ */
 export function unusualStatusText(r: AnomaliesResponse | null, error: string | null, nowSec: number): string | null {
   if (!r) return null
-  if (r.stale === true || error) {
-    return r.checked_at == null
-      ? 'Detection paused'
-      : `Detection paused · last check ${fmtAgo(nowSec - r.checked_at)}`
+  const live = liveTypes(r, error)
+  if (error || (!isUnknown(r) && live.length === 0)) {
+    const checks = ANOMALY_TYPES.map((t) => r.checked_at_types?.[t]).filter((v): v is number => v != null)
+    if (checks.length === 0) return 'Detection paused'
+    return `Detection paused · ${TIMES}, ${fmtAgo(nowSec - Math.max(...checks))}`
   }
-  return r.stale === null ? 'Detection status unknown' : null
+  if (isUnknown(r)) return `Detection status unknown · ${TIMES}`
+  const paused = ANOMALY_TYPES.filter((t) => !live.includes(t))
+  if (paused.length === 0) return null
+  return `Paused: ${paused.map((t) => ANOMALY_NAME[t].toLowerCase()).join(', ')} · ${TIMES}`
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']

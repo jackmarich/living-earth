@@ -18,6 +18,7 @@ import {
   portStatusText,
   sparkPath,
   type Anomaly,
+  type AnomalyType,
   type PortDetail,
 } from '../anomalies/model'
 import { usePoll } from './usePoll'
@@ -123,7 +124,7 @@ export function DetailsPanel({
   error,
   nowSec,
   anomalies,
-  anomaliesLive,
+  liveTypes,
   onClose,
 }: {
   selection: Selection
@@ -134,8 +135,8 @@ export function DetailsPanel({
   nowSec: number
   /** Live anomalies (empty during a replay: they are live-only). */
   anomalies: Anomaly[]
-  /** detectionLive(): false stops durations at the last check. */
-  anomaliesLive: boolean
+  /** liveTypes(): anomalies of other types have durations stopped at the last check. */
+  liveTypes: readonly AnomalyType[]
   onClose: () => void
 }) {
   return (
@@ -155,7 +156,7 @@ export function DetailsPanel({
           details={details as AircraftDetails | null}
           nowSec={nowSec}
           unusual={activeFor(anomalies, 'aircraft', selection.id)}
-          unusualLive={anomaliesLive}
+          liveTypes={liveTypes}
         />
       ) : selection.kind === 'vessel' ? (
         <VesselBody
@@ -164,13 +165,13 @@ export function DetailsPanel({
           details={details as VesselDetails | null}
           nowSec={nowSec}
           unusual={activeFor(anomalies, 'vessel', selection.id)}
-          unusualLive={anomaliesLive}
+          liveTypes={liveTypes}
         />
       ) : selection.kind === 'anomaly' ? (
         <AnomalyBody
           anomaly={anomalies.find((a) => a.id === selection.id) ?? null}
           nowSec={nowSec}
-          live={anomaliesLive}
+          liveTypes={liveTypes}
         />
       ) : selection.kind === 'fire' ? (
         <FireBody live={live} details={details as FireDetails | null} nowSec={nowSec} />
@@ -241,14 +242,14 @@ function AircraftBody({
   details,
   nowSec,
   unusual,
-  unusualLive,
+  liveTypes,
 }: {
   id: string
   live: LiveRow | null
   details: AircraftDetails | null
   nowSec: number
   unusual: Anomaly[]
-  unusualLive: boolean
+  liveTypes: readonly AnomalyType[]
 }) {
   const src = live ?? (details as unknown as LiveRow | null)
   const alt = num(src?.alt_m)
@@ -263,7 +264,7 @@ function AircraftBody({
   return (
     <>
       {unusual.map((a) => (
-        <UnusualSection key={a.id} anomaly={a} nowSec={nowSec} live={unusualLive} />
+        <UnusualSection key={a.id} anomaly={a} nowSec={nowSec} live={liveTypes.includes(a.type)} />
       ))}
       <div className="title">
         <span className="swatch" style={{ background: rgb(altitudeColor(ground ? 0 : alt)) }} />
@@ -328,14 +329,14 @@ function VesselBody({
   details,
   nowSec,
   unusual,
-  unusualLive,
+  liveTypes,
 }: {
   id: string
   live: LiveRow | null
   details: VesselDetails | null
   nowSec: number
   unusual: Anomaly[]
-  unusualLive: boolean
+  liveTypes: readonly AnomalyType[]
 }) {
   const src = live ?? (details as unknown as LiveRow | null)
   const name = (typeof src?.name === 'string' && src.name.trim()) || null
@@ -351,7 +352,7 @@ function VesselBody({
   return (
     <>
       {unusual.map((a) => (
-        <UnusualSection key={a.id} anomaly={a} nowSec={nowSec} live={unusualLive} />
+        <UnusualSection key={a.id} anomaly={a} nowSec={nowSec} live={liveTypes.includes(a.type)} />
       ))}
       <div className="title">
         <span className="swatch" style={{ background: color }} />
@@ -412,7 +413,15 @@ const PORT_POLL_MS = 60_000
 const SPARK_W = 120
 const SPARK_H = 28
 
-function AnomalyBody({ anomaly, nowSec, live }: { anomaly: Anomaly | null; nowSec: number; live: boolean }) {
+function AnomalyBody({
+  anomaly,
+  nowSec,
+  liveTypes,
+}: {
+  anomaly: Anomaly | null
+  nowSec: number
+  liveTypes: readonly AnomalyType[]
+}) {
   const code =
     anomaly?.type === 'port_congestion' && typeof anomaly.details.port === 'string' ? anomaly.details.port : null
   const port = usePoll<PortDetail>(code ? `/api/ports/${encodeURIComponent(code)}` : null, PORT_POLL_MS)
@@ -429,7 +438,7 @@ function AnomalyBody({ anomaly, nowSec, live }: { anomaly: Anomaly | null; nowSe
   return (
     <>
       <AnomalyHead anomaly={anomaly} />
-      <p className="small">{anomalySummary(anomaly, nowSec, live)}</p>
+      <p className="small">{anomalySummary(anomaly, nowSec, liveTypes.includes(anomaly.type))}</p>
       <dl className="kvs">
         <Row k="Started" v={utcTime(anomaly.started_at)} />
         <Row k="Last position" v={coord(anomaly.lat, anomaly.lon)} />
