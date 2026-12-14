@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -41,6 +42,7 @@ class FakeDb:
         self.down = down
         self.calls: list[str] = []
         self.baseline: list[dict[str, Any]] = []
+        self.ports_down = False
 
     async def fetch(self, sql: str, *args: Any, timeout: float = 3.0) -> list[Any]:
         self.calls.append(sql)
@@ -55,6 +57,8 @@ class FakeDb:
         if "FROM anomalies" in sql:
             return self.rows
         if "FROM port_counts" in sql and "GROUP BY port" in sql:
+            if self.ports_down:
+                raise OSError("port_counts unavailable")
             return self.baseline
         return []
 
@@ -80,16 +84,22 @@ def health_mapping(age_s: dict[str, float | None]) -> dict[str, str]:
 
 
 def make(db: Any, redis: Any = None, health: dict[str, str] | None = None):
+    """(app, client); the caller enters the client with `with`, which also exits it."""
     app = create_app(tail=False, seed=False, database_url=DEAD_DB)
     app.state.db = db
-    app.state.redis = redis if redis is not None else fakeredis.aioredis.FakeRedis()
-    client = TestClient(app)
-    if health:
-        client.__enter__()
-        client.portal.call(
-            lambda: app.state.redis.hset("health:analytics", mapping=health)
-        )  # type: ignore[union-attr]
-    return app, client
+    if redis is None:
+        server = fakeredis.FakeServer()
+        redis = fakeredis.aioredis.FakeRedis(server=server)
+        if health:  # seed through a second connection to the same fake server
+            seed = fakeredis.aioredis.FakeRedis(server=server)
+
+            async def put() -> None:
+                await seed.hset("health:analytics", mapping=health)
+                await seed.aclose()
+
+            asyncio.run(put())
+    app.state.redis = redis
+    return app, TestClient(app)
 
 
 def fresh() -> dict[str, str]:
@@ -247,11 +257,9 @@ def test_ports_without_counts_are_learning_and_unknown_code_404():
         assert p["n"] is None and p["at"] is None and p["baseline"] is None
         assert p["status"] == "learning" and p["ready_at"] is None
         assert body["stale"] is False
+        before = len(c.app.state.db.calls)
         assert c.get("/api/ports/XXXXX").status_code == 404
-        # unknown code never touches the database
-    assert c.app.state.db.calls == [
-        s for s in c.app.state.db.calls if "port_counts" in s
-    ]
+        assert len(c.app.state.db.calls) == before  # unknown code: no DB work
 
 
 def test_stats_now_has_anomaly_counts():
@@ -288,3 +296,39 @@ def test_stats_now_anomalies_cached():
         n = len(db.calls)
         c.get("/api/stats/now")
         assert len(db.calls) == n
+
+
+def test_ports_failure_leaves_anomalies_200_with_null_ports():
+    db = FakeDb([arow("a", "circling", 5)])
+    db.ports_down = True
+    _app, c = make(db, health=fresh())
+    with c:
+        res = c.get("/api/anomalies")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ports"] is None
+        assert [a["id"] for a in body["anomalies"]] == ["a"]
+        assert body["active"]["total"] == 1
+        assert c.get("/api/ports").status_code == 503
+
+
+def test_failed_build_is_retried_after_the_short_failure_ttl():
+    db = FakeDb()
+    db.ports_down = True
+    app, c = make(db, health=fresh())
+    with c:
+        assert c.get("/api/ports").status_code == 503
+        db.ports_down = False
+        assert c.get("/api/ports").status_code == 503  # still remembered
+        # age the failure past 10 s, well inside the 60 s ports TTL
+        key = "ports"
+        t, v, exc = app.state.anomaly_cache._entries[key]
+        app.state.anomaly_cache._entries[key] = (t - 11, v, exc)
+        assert c.get("/api/ports").status_code == 200
+
+
+def test_detector_names_match_analytics():
+    from analytics.main import DETECTORS as ANALYTICS
+    from api.anomalies import DETECTORS as API
+
+    assert set(API) == {d.type for d in ANALYTICS}

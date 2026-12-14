@@ -63,7 +63,7 @@ def client(db_url: str) -> TestClient:
     return TestClient(app)
 
 
-async def test_ended_window_cap_and_exact_active_total(db_url):
+async def test_ended_window_and_active_first(db_url):
     await run(
         db_url, _INSERT, arow("old", 10, 7), arow("recent", 9, 5), arow("live-1", 1)
     )
@@ -94,6 +94,10 @@ async def test_ports_baseline_learning_and_history(db_url):
     for h in range(80, 0, -1):
         rows.append(("NLRTM", NOW - timedelta(hours=h), 20))
     rows.append(("NLRTM", NOW - timedelta(minutes=1), 50))
+    # BEANR: 80 h at 20, latest 21: normal
+    for h in range(80, 0, -1):
+        rows.append(("BEANR", NOW - timedelta(hours=h), 20))
+    rows.append(("BEANR", NOW - timedelta(minutes=1), 21))
     # SGSIN: only 10 h
     first = NOW - timedelta(hours=10)
     for h in range(10, 0, -1):
@@ -108,6 +112,7 @@ async def test_ports_baseline_learning_and_history(db_url):
     assert len(body["ports"]) == len(load_major_ports())
     nl = by["NLRTM"]
     assert nl["baseline"] == 20 and nl["n"] == 50 and nl["status"] == "busy"
+    assert by["BEANR"]["status"] == "normal" and by["BEANR"]["baseline"] == 20
     sg = by["SGSIN"]
     assert sg["status"] == "learning"
     assert sg["ready_at"] == pytest.approx(
@@ -121,7 +126,7 @@ async def test_ports_baseline_learning_and_history(db_url):
     assert min(ats) > (NOW - timedelta(hours=24, minutes=1)).timestamp()
     assert detail["history"][-1][1] == 50
     assert missing.status_code == 404
-    # summary on /api/anomalies: every port but NLRTM still learning; latest ready_at is SGSIN's
+    # summary on /api/anomalies: every port but NLRTM and BEANR still learning; latest ready_at is SGSIN's
     assert anomalies["ports"]["total"] == len(load_major_ports())
-    assert anomalies["ports"]["learning"] == len(load_major_ports()) - 1
+    assert anomalies["ports"]["learning"] == len(load_major_ports()) - 2
     assert anomalies["ports"]["ready_at"] == sg["ready_at"]

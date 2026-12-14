@@ -25,9 +25,10 @@ log = logging.getLogger("api.anomalies")
 router = APIRouter(prefix="/api")
 
 ANOMALY_LIMIT = 200
-ENDED_SHOWN = timedelta(hours=6)
+ENDED_SHOWN_H = 6  # ended episodes stay listed this long
 HISTORY_WINDOW = timedelta(hours=24)
 ANOMALIES_TTL_S = 10.0
+FAILURE_TTL_S = 10.0  # a failed build is remembered this long (<= the shortest TTL)
 PORTS_TTL_S = 60.0
 STALE_FACTOR = 3  # a detector is stale after this many of its own intervals
 HEALTH_KEY = "health:analytics"
@@ -37,7 +38,7 @@ _ANOMALIES_SQL = """
 SELECT id, type, entity_kind, entity_id, label, started_at, updated_at, ended_at,
        lon, lat, details
 FROM anomalies
-WHERE ended_at IS NULL OR ended_at > $1::timestamptz - interval '6 hours'
+WHERE ended_at IS NULL OR ended_at > $1::timestamptz - make_interval(hours => $3)
 ORDER BY (ended_at IS NULL) DESC, started_at DESC
 LIMIT $2
 """
@@ -55,8 +56,9 @@ def _db_down() -> JSONResponse:
 
 class AnomalyCache:
     """One build per key per TTL; concurrent misses share it (StatusCache's pattern).
-    A failed build is remembered for the TTL too, so a dead database costs one
-    attempt per TTL, not one 3 s wait per request."""
+    A failed build is remembered for FAILURE_TTL_S, so a dead database costs one
+    attempt per 10 s, not one 3 s wait per request, yet a long-TTL key (ports) does
+    not stay failed for its whole TTL."""
 
     def __init__(self) -> None:
         self.ttls = {
@@ -73,7 +75,10 @@ class AnomalyCache:
 
     def _fresh(self, key: str) -> tuple[float, Any, BaseException | None] | None:
         e = self._entries.get(key)
-        return e if e is not None and time.monotonic() - e[0] < self.ttls[key] else None
+        if e is None:
+            return None
+        ttl = min(self.ttls[key], FAILURE_TTL_S) if e[2] is not None else self.ttls[key]
+        return e if time.monotonic() - e[0] < ttl else None
 
     async def get(self, key: str, build: Callable[[], Awaitable[Any]]) -> Any:
         e = self._fresh(key)
@@ -85,7 +90,7 @@ class AnomalyCache:
                         e = (time.monotonic(), await build(), None)
                     except Exception as exc:  # noqa: BLE001
                         log.warning(
-                            "%s: database unavailable (%s)", key, type(exc).__name__
+                            "%s: build failed (%s: %s)", key, type(exc).__name__, exc
                         )
                         e = (time.monotonic(), None, exc)
                     self._entries[key] = e
@@ -144,7 +149,7 @@ async def _build_health(redis: Any) -> dict[str, Any]:
         async with asyncio.timeout(REDIS_TIMEOUT_S):
             raw = await redis.hgetall(HEALTH_KEY)
     except Exception as exc:  # noqa: BLE001
-        log.warning("anomalies: Redis unavailable (%s)", type(exc).__name__)
+        log.warning("anomalies: Redis unavailable (%s: %s)", type(exc).__name__, exc)
         return {"stale": None, "checked_at": None}
     stale, checked = judge_health(_hash(raw), time.time())
     return {"stale": stale, "checked_at": checked}
@@ -179,15 +184,23 @@ def _ports_summary(ports: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def _build_anomalies(s: Any) -> dict[str, Any]:
-    rows = await s.db.fetch(_ANOMALIES_SQL, datetime.now(UTC), ANOMALY_LIMIT)
+    rows = await s.db.fetch(
+        _ANOMALIES_SQL, datetime.now(UTC), ANOMALY_LIMIT, ENDED_SHOWN_H
+    )
     active = await s.anomaly_cache.get("active", lambda: _build_active(s.db))
-    ports = await s.anomaly_cache.get("ports", lambda: _build_ports(s.db))
+    try:  # best effort: the list and counts must not depend on the ports summary
+        summary = _ports_summary(
+            await s.anomaly_cache.get("ports", lambda: _build_ports(s.db))
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.debug("request failed (%s: %s)", type(exc).__name__, exc)
+        summary = None
     health = await s.anomaly_cache.get("health", lambda: _build_health(s.redis))
     return {
         "anomalies": [_anomaly(r) for r in rows],
         "active": active,
         **health,
-        "ports": _ports_summary(ports),
+        "ports": summary,
     }
 
 
@@ -199,7 +212,8 @@ async def anomalies(request: Request) -> Any:
     s = request.app.state
     try:
         return await s.anomaly_cache.get("anomalies", lambda: _build_anomalies(s))
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.debug("request failed (%s: %s)", type(exc).__name__, exc)
         return _db_down()
 
 
@@ -213,7 +227,8 @@ async def _ports_and_health(s: Any) -> tuple[list[dict[str, Any]], dict[str, Any
 async def ports(request: Request) -> Any:
     try:
         rows, health = await _ports_and_health(request.app.state)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.debug("request failed (%s: %s)", type(exc).__name__, exc)
         return _db_down()
     return {"ports": rows, "stale": health["stale"]}
 
@@ -226,7 +241,8 @@ async def port(code: str, request: Request) -> Any:
     try:
         rows, health = await _ports_and_health(s)
         hist = await s.db.fetch(_HISTORY_SQL, code, datetime.now(UTC) - HISTORY_WINDOW)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.debug("request failed (%s: %s)", type(exc).__name__, exc)
         return _db_down()
     row = next(p for p in rows if p["code"] == code)
     return {
@@ -240,6 +256,7 @@ async def active_counts(s: Any) -> dict[str, Any] | None:
     """For /api/stats/now: None when the database part failed."""
     try:
         a = await s.anomaly_cache.get("active", lambda: _build_active(s.db))
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.debug("request failed (%s: %s)", type(exc).__name__, exc)
         return None
     return {"active": a["total"], "by_type": a["by_type"]}
