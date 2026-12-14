@@ -158,9 +158,9 @@ export function DataPage() {
                 </p>
                 <p>
                   How often a circle is asked depends on how busy it was last time: every {minutes(busyS)} with{' '}
-                  {busyN} or more planes, every {minutes(midS)} with {midN} to {busyN - 1}, every {minutes(sparseS)}{' '}
-                  with {sparseN} to {midN - 1}, and every {minutes(emptyS)} when it was empty. A plane seen in two
-                  circles is counted once.
+                  {busyN} or more planes, every {minutes(midS)} with {midN} to {busyN - 1}, every{' '}
+                  {minutes(sparseS)} with {sparseN} to {midN - 1}, and every {minutes(emptyS)} when it was empty. A
+                  plane seen in two circles is counted once.
                 </p>
               </>
             }
@@ -420,7 +420,8 @@ export function DataPage() {
             watched for congestion (see <a href="#unusual">Unusual activity</a>).
           </p>
           <p className="dim">
-            Credit: <Ext href="https://unece.org/trade/cefact/unlocode-code-list-country-and-territory">UN/LOCODE</Ext>{' '}
+            Credit:{' '}
+            <Ext href="https://unece.org/trade/cefact/unlocode-code-list-country-and-territory">UN/LOCODE</Ext>{' '}
             (UNECE), which UNECE publishes free of charge, via the copy republished at{' '}
             <Ext href="https://github.com/datasets/un-locode">datasets/un-locode</Ext>. That republisher notes that the
             code list's own licence is not stated explicitly. The list is updated about twice a year.
@@ -462,19 +463,19 @@ export function DataPage() {
           <p className="dim">
             False alarms: holding patterns near busy airports, training flights, aerial surveys and mapping, police,
             rescue and medical aircraft. Even the busiest areas are only refreshed every {minutes(busyS)}, so the steady
-            reports this rule needs mostly happen in busy airspace. Quieter areas are refreshed every {minutes(midS)}{' '}
-            or less often, too rarely to give {F.CIRCLING_MIN_SAMPLES} reports in {minutes(F.CIRCLING_WINDOW_S)}, so
-            circling there is often missed.
+            reports this rule needs mostly happen in busy airspace. Quieter areas are refreshed every{' '}
+            {minutes(midS)} or less often, too rarely to give {F.CIRCLING_MIN_SAMPLES} reports in{' '}
+            {minutes(F.CIRCLING_WINDOW_S)}, so circling there is often missed.
           </p>
 
           <h3>Gone dark</h3>
           <p>
             A ship is flagged when it was under way (a median speed of at least {F.DARK_MIN_MEDIAN_KN} knots over at
             least {F.DARK_MIN_REPORTS} reports in the {hours(F.DARK_HISTORY_S)} before it went quiet), has then been
-            silent for between {hours(F.DARK_MIN_SILENCE_S)} and {hours(F.DARK_MAX_SILENCE_S)}, was last seen more than{' '}
-            {F.DARK_PORT_CLEARANCE_KM} km from any of the major ports, and at least {F.DARK_MIN_NEIGHBOURS} other ships
-            within {F.DARK_NEIGHBOUR_KM} km have reported in the last {minutes(F.PORT_RECENT_S)}. That last test is
-            there so a gap in the receivers isn't blamed on the ship. Checked {every(F.DARK_INTERVAL_S)}.
+            silent for between {hours(F.DARK_MIN_SILENCE_S)} and {hours(F.DARK_MAX_SILENCE_S)}, was last seen more
+            than {F.DARK_PORT_CLEARANCE_KM} km from any of the major ports, and at least {F.DARK_MIN_NEIGHBOURS}{' '}
+            other ships within {F.DARK_NEIGHBOUR_KM} km have reported in the last {minutes(F.PORT_RECENT_S)}. That
+            last test is there so a gap in the receivers isn't blamed on the ship. Checked {every(F.DARK_INTERVAL_S)}.
           </p>
           <p className="dim">
             False alarms: the ship may simply have sailed out of receiver range. Small vessels often carry lower-power
@@ -487,7 +488,8 @@ export function DataPage() {
             while its neighbours stay. Busy straits are not covered by the port rule, so this can happen there. If the
             ship feed itself drops (fewer than {feedFloor} ships reporting in {minutes(F.PORT_RECENT_S)}), no ship is
             flagged until the feed has had at least that many in every {minutes(F.VESSEL_FEED_SLICE_S)} of the last{' '}
-            {hours(F.DARK_MIN_SILENCE_S)}, so an outage on our side is not blamed on the ships.
+            {hours(F.DARK_MIN_SILENCE_S)}, so an outage on our side is not blamed on the ships. Alerts already open
+            are kept as they were, and the <a href="/status">status page</a> shows the rule as failing until then.
           </p>
 
           <h3>Port congestion</h3>
@@ -505,18 +507,18 @@ export function DataPage() {
             False alarms: anchorages inside the circle, holidays, weather and seasonal trades all shift what "usual"
             looks like, and a week is a short memory. While the ship feed is down (fewer than {feedFloor} ships
             reporting in {minutes(F.PORT_RECENT_S)}), no count is stored and no port is flagged, so an outage doesn't
-            look like an empty port.
+            look like an empty port. Alerts already open are kept, and the status page shows the rule as failing.
           </p>
         </Section>
 
         <Section id="pipeline">
           <p>
             One collector program runs five collectors, one per source. They fetch the feeds on the schedules above and
-            turn every report into the same event format. They put events on Redis Streams, a fast in-memory queue. A writer takes them
-            off the queue and stores them in a PostgreSQL database with the TimescaleDB (time series) and PostGIS
-            (geography) extensions. The API keeps the latest state in memory and sends your browser a snapshot when you
-            connect, then small batches of changes every couple of seconds over a WebSocket. Details, tracks, replay and
-            status are ordinary web requests.
+            turn every report into the same event format. They put events on Redis Streams, a fast in-memory queue. A
+            writer takes them off the queue and stores them in a PostgreSQL database with the TimescaleDB (time
+            series) and PostGIS (geography) extensions. The API keeps the latest state in memory and sends your
+            browser a snapshot when you connect, then small batches of changes every couple of seconds over a
+            WebSocket. Details, tracks, replay and status are ordinary web requests.
           </p>
           <p>
             The unusual-activity service runs separately from the live view. It reads the database every{' '}

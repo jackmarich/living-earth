@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from analytics.config import PORT_RECENT_S
+from analytics.detector import VesselFeedDown
 
 
 async def create_recent_vessels(conn: Any, now: datetime) -> None:
@@ -31,3 +32,10 @@ async def create_recent_vessels(conn: Any, now: datetime) -> None:
 async def recent_vessel_count(conn: Any) -> int:
     """Ships in the temp table: how healthy the vessel feed is right now."""
     return int(await conn.fetchval("SELECT count(*) FROM recent_vessels"))
+
+
+async def require_recent_vessels(conn: Any, floor: int) -> None:
+    """Raise VesselFeedDown when fewer than `floor` ships reported in the last 30 min."""
+    n = await recent_vessel_count(conn)
+    if n < floor:
+        raise VesselFeedDown(f"recent_vessels has {n} rows < {floor}")

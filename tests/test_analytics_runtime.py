@@ -8,7 +8,7 @@ import fakeredis.aioredis
 import pytest
 
 import analytics.main as am
-from analytics.detector import Detector
+from analytics.detector import Detector, VesselFeedDown
 from analytics.episodes import episode_id
 from analytics.health import HEALTH_KEY, record
 
@@ -107,6 +107,43 @@ async def test_detector_error_recorded_and_loop_continues(redis):
     assert h["emergency.last_ok_at"] == T.isoformat()
     assert h["emergency.last_n"] == "0"
     assert h["emergency.interval_s"] == "60.0"
+
+
+async def test_vessel_feed_down_is_a_quiet_failure(redis, monkeypatch, caplog):
+    reconciled: list[str] = []
+
+    async def fake_reconcile(conn, type, hits, now, interval_s):
+        reconciled.append(type)
+
+    monkeypatch.setattr(am, "reconcile", fake_reconcile)
+    stop = asyncio.Event()
+
+    async def detect(conn, now):
+        raise VesselFeedDown("recent_vessels has 12 rows < 5000")
+
+    waits: list[float] = []
+
+    async def sleep(s):
+        waits.append(s)
+        stop.set()
+
+    det = Detector("port_congestion", 900.0, detect)
+    with caplog.at_level("WARNING", logger="analytics.main"):
+        await am.run_detector(
+            det, FakePool(), redis, asyncio.Lock(), stop,
+            sleep=sleep, clock=lambda: 0.0, utcnow=lambda: T,
+        )  # fmt: skip
+    assert reconciled == []  # active episodes are left alone
+    assert waits == [900.0]  # a full interval, like any failure
+    h = await redis.hgetall(HEALTH_KEY)
+    assert (
+        h["port_congestion.last_error"]
+        == "VesselFeedDown: recent_vessels has 12 rows < 5000"
+    )
+    assert "port_congestion.last_ok_at" not in h
+    (rec,) = [r for r in caplog.records if r.name == "analytics.main"]
+    assert rec.levelname == "WARNING" and rec.exc_info is None
+    assert "recent_vessels has 12 rows < 5000" in rec.getMessage()
 
 
 async def test_run_detector_sets_session_limits(redis):

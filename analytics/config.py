@@ -53,9 +53,10 @@ DARK_MIN_NEIGHBOURS = 3  # other vessels with a report in the last PORT_RECENT_S
 
 # Vessel feed guard (ports and dark ships). About 35,000 ships report in a normal
 # 30 minutes; fewer than this means the Open Waters feed is down or still refilling
-# its tiles. Ports then store no count (a 0 would pollute the baseline) and raise
-# nothing. Dark ships also need every 30-minute slice of the last DARK_MIN_SILENCE_S
-# to have reached the floor, so a silence is never the feed's own outage.
+# its tiles, and both detectors fail with VesselFeedDown: ports store no count (a 0
+# would pollute the baseline), no episode is ended, and /status shows the error.
+# Dark ships also need every 30-minute slice of the last DARK_MIN_SILENCE_S to have
+# reached the floor, so a silence is never the feed's own outage.
 VESSEL_FEED_MIN_RECENT = 5000
 VESSEL_FEED_SLICE_S = 1800
 

@@ -16,7 +16,7 @@ import asyncpg
 from analytics.circling import CIRCLING
 from analytics.config import STATEMENT_TIMEOUT_S
 from analytics.dark_ship import DARK_SHIP
-from analytics.detector import Detector
+from analytics.detector import Detector, VesselFeedDown
 from analytics.emergency import EMERGENCY
 from analytics.episodes import reconcile
 from analytics.health import record
@@ -75,6 +75,10 @@ async def run_detector(
                 hits = await det.detect(conn, now)
                 await reconcile(conn, det.type, hits, now, det.interval_s)
                 n = len(hits)
+        except VesselFeedDown as exc:
+            # Expected while Open Waters is down: a failed run, not a bug.
+            ok, error = False, f"{type(exc).__name__}: {exc}"
+            log.warning("%s detector skipped: %s", det.type, exc)
         except Exception as exc:
             ok, error = False, f"{type(exc).__name__}: {exc}"
             log.exception("%s detector failed", det.type)

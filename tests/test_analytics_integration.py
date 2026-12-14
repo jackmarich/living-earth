@@ -17,7 +17,7 @@ import analytics.main as am
 from analytics.circling import detect_circling
 from analytics.config import KN_MS
 from analytics.dark_ship import detect_dark_ships
-from analytics.detector import Detector, Hit
+from analytics.detector import Detector, Hit, VesselFeedDown
 from analytics.emergency import detect_emergency
 from analytics.episodes import episode_id, reconcile
 from analytics.ports import detect_ports
@@ -496,8 +496,9 @@ async def test_port_feed_down_stores_nothing_and_raises_nothing(conn, monkeypatc
     monkeypatch.setattr("analytics.ports.VESSEL_FEED_MIN_RECENT", 32)
     await seed_counts(conn, 80, 20, end_hours_ago=0.25)
     await stopped_at_rtm(conn, 31)  # busy, but only 31 ships in the whole feed
-    async with conn.transaction():
-        assert await detect_ports(conn, NOW) == []
+    with pytest.raises(VesselFeedDown, match="recent_vessels has 31 rows < 32"):
+        async with conn.transaction():
+            await detect_ports(conn, NOW)
     assert (
         await conn.fetchval("SELECT count(*) FROM port_counts WHERE at = $1", NOW) == 0
     )
@@ -611,7 +612,8 @@ async def test_dark_ship_feed_down_quiet(conn, monkeypatch):
     # The whole feed is the three neighbours: under a floor of 4 it is down.
     monkeypatch.setattr("analytics.dark_ship.VESSEL_FEED_MIN_RECENT", 4)
     await seed_dark(conn)
-    assert await dark(conn) == []
+    with pytest.raises(VesselFeedDown, match="recent_vessels has 3 rows < 4"):
+        await dark(conn)
 
 
 async def test_dark_ship_feed_healthy_for_two_hours_fires(conn, monkeypatch):
@@ -627,7 +629,8 @@ async def test_dark_ship_feed_gap_in_the_last_two_hours_quiet(conn, monkeypatch)
     await seed_dark(conn)
     # an outage 60-90 min ago: that slice is empty, so the silence may be the feed's
     await store_events(conn, feed_history(5, [600, 2400, 6000]))
-    assert await dark(conn) == []
+    with pytest.raises(VesselFeedDown, match="60-90 min ago: 0 ships < 5"):
+        await dark(conn)
 
 
 async def test_dark_ship_near_port_quiet(conn):

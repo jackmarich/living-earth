@@ -7,6 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+
+class VesselFeedDown(Exception):
+    """The vessel feed is too thin to judge ships by (see VESSEL_FEED_MIN_RECENT).
+    Raised instead of returning no hits, so the run counts as failed: active
+    episodes are not ended, nothing is stored, and /status shows the error."""
+
+
 AnomalyType = Literal["emergency", "circling", "dark_ship", "port_congestion"]
 
 

@@ -2,8 +2,9 @@
 2-12 h while other vessels around it kept reporting, and not near a major port.
 Quiet cases are the usual innocent ones: a ship moored or anchored (slow
 history), a ship that reached port, and a coverage hole (no neighbours). A gap in
-our own vessel feed is ruled out by the feed guard: no hits unless every 30-minute
-slice of the last 2 h saw at least VESSEL_FEED_MIN_RECENT ships."""
+our own vessel feed is ruled out by the feed guard: unless every 30-minute slice
+of the last 2 h saw at least VESSEL_FEED_MIN_RECENT ships, the run fails with
+VesselFeedDown (no hits, and active episodes are not ended)."""
 
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ from analytics.config import (
     VESSEL_FEED_MIN_RECENT,
     VESSEL_FEED_SLICE_S,
 )
-from analytics.detector import Detector, Hit
-from analytics.recent_vessels import create_recent_vessels, recent_vessel_count
+from analytics.detector import Detector, Hit, VesselFeedDown
+from analytics.recent_vessels import create_recent_vessels, require_recent_vessels
 from shared.ports import load_major_ports
 
 # Stage 1 `last`: each vessel's last report in the silence range (served by
@@ -89,19 +90,25 @@ GROUP BY 1
 """
 
 
-async def feed_healthy(conn: Any, now: datetime) -> bool:
-    """The vessel feed reached the floor now and in every slice of the minimum
-    silence, so a ship silent that long was silent while the feed was working."""
-    if await recent_vessel_count(conn) < VESSEL_FEED_MIN_RECENT:
-        return False
+async def require_feed_healthy(conn: Any, now: datetime) -> None:
+    """Raise VesselFeedDown unless the vessel feed reached the floor now and in every
+    slice of the minimum silence, so a ship silent that long was silent while the
+    feed was working. A floor of 0 turns the guard off."""
+    await require_recent_vessels(conn, VESSEL_FEED_MIN_RECENT)
     if VESSEL_FEED_MIN_RECENT <= 0:
-        return True
-    slices = int(DARK_MIN_SILENCE_S // VESSEL_FEED_SLICE_S)
+        return
     rows = await conn.fetch(
         FEED_SQL, now, float(DARK_MIN_SILENCE_S), float(VESSEL_FEED_SLICE_S)
     )
     seen = {r["slice"]: r["n"] for r in rows}
-    return all(seen.get(i, 0) >= VESSEL_FEED_MIN_RECENT for i in range(slices))
+    step = int(VESSEL_FEED_SLICE_S // 60)
+    for i in range(int(DARK_MIN_SILENCE_S // VESSEL_FEED_SLICE_S)):
+        n = seen.get(i, 0)
+        if n < VESSEL_FEED_MIN_RECENT:
+            raise VesselFeedDown(
+                f"vessel feed {i * step}-{(i + 1) * step} min ago: "
+                f"{n} ships < {VESSEL_FEED_MIN_RECENT}"
+            )
 
 
 def dark_ship_hit(row: Any) -> Hit:
@@ -130,8 +137,7 @@ async def detect_dark_ships(conn: Any, now: datetime) -> list[Hit]:
     ports = load_major_ports()
     async with conn.transaction():  # the temp table lives for one transaction
         await create_recent_vessels(conn, now)
-        if not await feed_healthy(conn, now):
-            return []
+        await require_feed_healthy(conn, now)
         rows = await conn.fetch(
             SQL,
             now,
