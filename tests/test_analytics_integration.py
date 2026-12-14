@@ -16,6 +16,7 @@ import pytest_asyncio
 import analytics.main as am
 from analytics.circling import detect_circling
 from analytics.config import KN_MS
+from analytics.dark_ship import detect_dark_ships
 from analytics.detector import Detector, Hit
 from analytics.emergency import detect_emergency
 from analytics.episodes import episode_id, reconcile
@@ -464,3 +465,186 @@ async def test_port_counts_pruned(conn):
         )
         == 0
     )
+
+
+# --- dark ship -------------------------------------------------------------
+
+OPEN_SEA = (-30.0, 45.0)
+
+
+def track(mmsi, lon, lat, last_t, n=8, every_s=1500, speed_kn=10.0, name="EVER GIVEN"):
+    """n reports ending at last_t (a datetime), every_s apart, on a short line
+    north-south that ends at (lon, lat)."""
+    attrs = {"name": name} if name else {}
+    out = []
+    for i in range(n):
+        t = last_t - timedelta(seconds=every_s * (n - 1 - i))
+        out.append(Event(
+            source="openwaters", kind="vessel", entity_id=mmsi, observed_at=t, received_at=t,
+            lon=lon, lat=lat - 0.01 * (n - 1 - i),
+            speed_ms=None if speed_kn is None else speed_kn * KN_MS,
+            heading_deg=0.0, attrs=attrs,
+        ))  # fmt: skip
+    return out
+
+
+def neighbours(k, lon, lat, within_km, age_s=60, prefix="nb", min_km=0.0):
+    """k vessels with a report age_s old, min_km..within_km north-east of (lon, lat)."""
+    out = []
+    for i in range(k):
+        nlon, nlat = destination(
+            lon, lat, math.pi / 4, min_km + (within_km - min_km) * (i + 1) / k
+        )
+        t = ago(age_s)
+        out.append(Event(
+            source="openwaters", kind="vessel", entity_id=f"{prefix}{i}", observed_at=t,
+            received_at=t, lon=nlon, lat=nlat, speed_ms=5.0, heading_deg=0.0, attrs={},
+        ))  # fmt: skip
+    return out
+
+
+async def dark(conn):
+    return await detect_dark_ships(conn, NOW)
+
+
+async def seed_dark(conn, *, k=3, last_ago_h=3.0, at=OPEN_SEA, **kw):
+    """The base case: one ship gone dark `last_ago_h` ago, k live neighbours."""
+    last_t = NOW - timedelta(hours=last_ago_h)
+    await store_events(
+        conn, [*track("235000001", *at, last_t, **kw), *neighbours(k, *at, 20)]
+    )
+
+
+async def test_dark_ship_fires(conn):
+    await seed_dark(conn)
+    (h,) = await dark(conn)
+    last_t = NOW - timedelta(hours=3)
+    assert (h.subject, h.entity_kind, h.entity_id) == (
+        "235000001",
+        "vessel",
+        "235000001",
+    )
+    assert h.started_at == last_t
+    assert h.label == "EVER GIVEN stopped transmitting"
+    assert (h.lon, h.lat) == pytest.approx(OPEN_SEA)
+    d = h.details
+    assert d["reports_3h"] == 8 and d["neighbours"] == 3
+    assert d["last_report_at"] == last_t.isoformat()
+    assert d["median_speed_kn"] == 10.0 and d["name"] == "EVER GIVEN"
+    assert d["nearest_port_km"] > 1000
+
+
+async def test_dark_ship_near_port_quiet(conn):
+    at = (RTM.lon, RTM.lat + 10 / 111.19)  # 10 km north of Rotterdam
+    await seed_dark(conn, at=at)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_port_clearance_boundary(conn):
+    await seed_dark(conn, at=(RTM.lon, RTM.lat + 25 / 111.19))  # 25 km: clear
+    (h,) = await dark(conn)
+    assert 24 < h.details["nearest_port_km"] < 26
+
+
+async def test_dark_ship_coverage_gap_quiet(conn):
+    await seed_dark(conn, k=0)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_two_neighbours_quiet(conn):
+    await seed_dark(conn, k=2)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_far_neighbours_quiet(conn):
+    # Three vessels, but 35-45 km away: beyond the 30 km neighbour radius.
+    await store_events(conn, [
+        *track("235000001", *OPEN_SEA, NOW - timedelta(hours=3)),
+        *neighbours(3, *OPEN_SEA, 45, min_km=35),
+    ])  # fmt: skip
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_stale_neighbours_quiet(conn):
+    # Neighbours last reported 40 min ago: not "keep reporting".
+    await store_events(conn, [
+        *track("235000001", *OPEN_SEA, NOW - timedelta(hours=3)),
+        *neighbours(3, *OPEN_SEA, 20, age_s=40 * 60),
+    ])  # fmt: skip
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_slow_quiet(conn):
+    await seed_dark(conn, speed_kn=2.0)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_unknown_speed_quiet(conn):
+    await seed_dark(conn, speed_kn=None)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_few_reports_quiet(conn):
+    await seed_dark(conn, n=5)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_six_reports_fires(conn):
+    await seed_dark(conn, n=6)
+    (h,) = await dark(conn)
+    assert h.details["reports_3h"] == 6
+
+
+async def test_dark_ship_old_history_not_counted(conn):
+    # 14 reports over 11 h, but only 4 fall in the 3 h before the last one.
+    await seed_dark(conn, n=14, every_s=3000)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_silence_window(conn):
+    await seed_dark(conn, last_ago_h=1.0)
+    assert await dark(conn) == []  # still inside 2 h of silence: not yet dark
+
+
+async def test_dark_ship_silence_too_long_quiet(conn):
+    await seed_dark(conn, last_ago_h=13.0)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_silence_11h_fires(conn):
+    await seed_dark(conn, last_ago_h=11.0)
+    (h,) = await dark(conn)
+    assert h.started_at == NOW - timedelta(hours=11)
+
+
+async def test_dark_ship_no_name_label(conn):
+    await seed_dark(conn, name=None)
+    (h,) = await dark(conn)
+    assert h.label == "MMSI 235000001 stopped transmitting"
+
+
+async def test_dark_ship_ends_when_reporting_again(conn):
+    await seed_dark(conn)
+    hits = await dark(conn)
+    await reconcile(conn, "dark_ship", hits, NOW, 300.0)
+    (a,) = await rows(conn)
+    assert a["ended_at"] is None and a["id"].startswith("dark_ship:235000001:")
+    t2 = NOW + timedelta(seconds=300)
+    await store_events(conn, [
+        *track("235000001", *OPEN_SEA, NOW + timedelta(seconds=250), n=1),
+    ])  # fmt: skip
+    hits2 = await detect_dark_ships(conn, t2)
+    assert hits2 == []
+    await reconcile(conn, "dark_ship", hits2, t2, 300.0)
+    (a2,) = await rows(conn)
+    assert a2["ended_at"] == t2
+
+
+async def test_dark_ship_neighbours_across_antimeridian(conn):
+    last_t = NOW - timedelta(hours=3)
+    await store_events(conn, [
+        *track("235000001", 179.95, 10.0, last_t),
+        *neighbours(3, -179.95, 10.0, 1),
+    ])  # fmt: skip
+    (h,) = await dark(conn)
+    assert h.details["neighbours"] == 3

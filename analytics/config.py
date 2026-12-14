@@ -34,6 +34,20 @@ PORT_BUSY_MIN_EXTRA = 10  # and at least this many above the baseline
 PORT_COUNTS_KEEP_DAYS = 30
 KN_MS = 0.514444  # metres per second in one knot
 
+# Dark ships: a vessel that was under way, then went silent while its neighbours kept
+# reporting (so the gap is the ship, not the receivers), away from any major port.
+DARK_INTERVAL_S = 300.0
+DARK_MIN_REPORTS = 6  # reports in the history window before it went quiet
+DARK_HISTORY_S = 3 * 3600
+DARK_MIN_MEDIAN_KN = 3.0  # median speed over that history; unknown speed does not count
+DARK_MIN_SILENCE_S = 2 * 3600  # silent for at least this long...
+DARK_MAX_SILENCE_S = 12 * 3600  # ...and no longer than this, then it is a lost ship
+DARK_PORT_CLEARANCE_KM = (
+    20.0  # last position must be farther than this from a major port
+)
+DARK_NEIGHBOUR_KM = 30.0
+DARK_MIN_NEIGHBOURS = 3  # other vessels with a report in the last PORT_RECENT_S
+
 # Episode reconciliation (analytics/episodes.py).
 # An active episode with no hit ends once it has gone this fraction of a detector
 # interval without being updated.
