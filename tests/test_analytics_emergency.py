@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from analytics import config
 from analytics.emergency import emergency_hit
 
 T = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
@@ -45,3 +46,8 @@ def test_no_callsign_uses_icao(callsign):
 @pytest.mark.parametrize("code", [None, "1200"])
 def test_unknown_code_is_skipped(code):
     assert emergency_hit(row(code)) is None
+
+
+def test_spacing_and_feed_floor_constants():
+    assert config.EMERGENCY_MIN_SPACING_S == 30
+    assert config.VESSEL_FEED_MIN_RECENT == 5000

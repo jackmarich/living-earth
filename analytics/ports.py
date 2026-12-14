@@ -1,7 +1,8 @@
 """Port congestion detector: ships stopped near a major port, compared with that
 port's own usual count. Every run stores one count per port (so the baseline
 builds itself); a port is a hit when the latest count is well above its baseline
-and 72 h of history exist."""
+and 72 h of history exist. While the vessel feed is down (fewer than
+VESSEL_FEED_MIN_RECENT ships in the last 30 min) a run stores and raises nothing."""
 
 from __future__ import annotations
 
@@ -13,9 +14,10 @@ from analytics.config import (
     PORT_COUNTS_KEEP_DAYS,
     PORT_INTERVAL_S,
     PORT_STOPPED_KN,
+    VESSEL_FEED_MIN_RECENT,
 )
 from analytics.detector import Detector, Hit
-from analytics.recent_vessels import create_recent_vessels
+from analytics.recent_vessels import create_recent_vessels, recent_vessel_count
 from shared.ports import PORT_BASELINE_SQL, load_major_ports, port_status
 
 # Ports come in as arrays. NULL speed is not stopped (the comparison is NULL, so
@@ -38,6 +40,10 @@ ON CONFLICT (port, at) DO UPDATE SET n = EXCLUDED.n
 async def detect_ports(conn: Any, now: datetime) -> list[Hit]:
     ports = load_major_ports()
     await create_recent_vessels(conn, now)
+    if await recent_vessel_count(conn) < VESSEL_FEED_MIN_RECENT:
+        # The vessel feed is down or refilling: a count now would read as an empty
+        # port and drag the baseline down. Store nothing and raise nothing.
+        return []
     counted = await conn.fetch(
         COUNT_SQL,
         [p.code for p in ports],

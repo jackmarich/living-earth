@@ -35,6 +35,14 @@ ADMIN_URL = os.environ.get(
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def no_feed_floor(monkeypatch):
+    """The synthetic scenes hold a handful of ships, far below the live-feed floor;
+    the floor's own tests raise it again."""
+    monkeypatch.setattr("analytics.ports.VESSEL_FEED_MIN_RECENT", 0)
+    monkeypatch.setattr("analytics.dark_ship.VESSEL_FEED_MIN_RECENT", 0)
+
+
 @pytest_asyncio.fixture
 async def db_url():
     name = f"living_test_{uuid.uuid4().hex[:8]}"
@@ -133,6 +141,38 @@ async def test_emergency_quiet_cases(conn):
         plane("f6", ago(120), 6.0, 50.0, 9000.0, "7700"),
     ])  # fmt: skip
     assert await detect_emergency(conn, NOW) == []
+
+
+async def test_emergency_needs_two_samples_30s_apart(conn):
+    await store_events(conn, [
+        # overlapping circles: the same state twice, seconds apart
+        plane("a1", ago(125), 1.0, 50.0, 9000.0, "7700"),
+        plane("a1", ago(120), 1.0, 50.0, 9000.0, "7700"),
+        # 29 s apart: still too close
+        plane("b2", ago(149), 2.0, 50.0, 9000.0, "7700"),
+        plane("b2", ago(120), 2.0, 50.0, 9000.0, "7700"),
+        # an older 7700, but a normal code since then
+        plane("c3", ago(300), 3.0, 50.0, 9000.0, "7700"),
+        plane("c3", ago(200), 3.0, 50.0, 9000.0, "1200"),
+        plane("c3", ago(125), 3.0, 50.0, 9000.0, "7700"),
+        plane("c3", ago(120), 3.0, 50.0, 9000.0, "7700"),
+    ])  # fmt: skip
+    assert await detect_emergency(conn, NOW) == []
+
+
+async def test_emergency_close_repeat_uses_an_older_sample(conn):
+    await store_events(conn, [
+        plane("a1", ago(150), 1.0, 50.0, 9000.0, "7700"),  # exactly 30 s before
+        plane("a1", ago(120), 1.0, 50.0, 9000.0, "7700"),
+        plane("b2", ago(300), 2.0, 50.0, 9000.0, "7600"),
+        plane("b2", ago(125), 2.0, 50.0, 9000.0, "7600"),
+        plane("b2", ago(120), 2.1, 50.0, 9000.0, "7600"),
+    ])  # fmt: skip
+    hits = {h.subject: h for h in await detect_emergency(conn, NOW)}
+    assert set(hits) == {"a1", "b2"}
+    assert hits["a1"].started_at == ago(150)
+    assert hits["b2"].started_at == ago(300)
+    assert (hits["b2"].lon, hits["b2"].lat) == pytest.approx((2.1, 50.0))
 
 
 async def test_reconcile_open_update_end(conn):
@@ -452,6 +492,26 @@ async def test_port_baseline_excludes_last_6h(conn):
     )
 
 
+async def test_port_feed_down_stores_nothing_and_raises_nothing(conn, monkeypatch):
+    monkeypatch.setattr("analytics.ports.VESSEL_FEED_MIN_RECENT", 32)
+    await seed_counts(conn, 80, 20, end_hours_ago=0.25)
+    await stopped_at_rtm(conn, 31)  # busy, but only 31 ships in the whole feed
+    async with conn.transaction():
+        assert await detect_ports(conn, NOW) == []
+    assert (
+        await conn.fetchval("SELECT count(*) FROM port_counts WHERE at = $1", NOW) == 0
+    )
+
+
+async def test_port_feed_at_the_floor_counts(conn, monkeypatch):
+    monkeypatch.setattr("analytics.ports.VESSEL_FEED_MIN_RECENT", 31)
+    await seed_counts(conn, 80, 20, end_hours_ago=0.25)
+    await stopped_at_rtm(conn, 31)
+    async with conn.transaction():
+        assert len(await detect_ports(conn, NOW)) == 1
+    assert (await counted(conn))["NLRTM"] == 31
+
+
 async def test_port_counts_pruned(conn):
     await conn.execute(
         "INSERT INTO port_counts (port, at, n) VALUES ('NLRTM', $1, 3)",
@@ -532,6 +592,42 @@ async def test_dark_ship_fires(conn):
     assert d["last_report_at"] == last_t.isoformat()
     assert d["median_speed_kn"] == 10.0 and d["name"] == "EVER GIVEN"
     assert d["nearest_port_km"] > 1000
+
+
+def feed_history(k, ages_s, prefix="feed"):
+    """k ships far from the scene, each reporting at every age in ages_s."""
+    return [
+        Event(
+            source="openwaters", kind="vessel", entity_id=f"{prefix}{i}", observed_at=ago(a),
+            received_at=ago(a), lon=100.0 + i * 0.01, lat=-40.0, speed_ms=5.0,
+            heading_deg=0.0, attrs={},
+        )
+        for i in range(k)
+        for a in ages_s
+    ]  # fmt: skip
+
+
+async def test_dark_ship_feed_down_quiet(conn, monkeypatch):
+    # The whole feed is the three neighbours: under a floor of 4 it is down.
+    monkeypatch.setattr("analytics.dark_ship.VESSEL_FEED_MIN_RECENT", 4)
+    await seed_dark(conn)
+    assert await dark(conn) == []
+
+
+async def test_dark_ship_feed_healthy_for_two_hours_fires(conn, monkeypatch):
+    monkeypatch.setattr("analytics.dark_ship.VESSEL_FEED_MIN_RECENT", 5)
+    await seed_dark(conn)
+    # every 30 min slice of the last 2 h has 5 ships (the 3 neighbours report in slice 0 too)
+    await store_events(conn, feed_history(5, [600, 2400, 4200, 6000]))
+    assert len(await dark(conn)) == 1
+
+
+async def test_dark_ship_feed_gap_in_the_last_two_hours_quiet(conn, monkeypatch):
+    monkeypatch.setattr("analytics.dark_ship.VESSEL_FEED_MIN_RECENT", 5)
+    await seed_dark(conn)
+    # an outage 60-90 min ago: that slice is empty, so the silence may be the feed's
+    await store_events(conn, feed_history(5, [600, 2400, 6000]))
+    assert await dark(conn) == []
 
 
 async def test_dark_ship_near_port_quiet(conn):

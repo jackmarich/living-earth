@@ -43,11 +43,14 @@ class FakeDb:
         self.calls: list[str] = []
         self.baseline: list[dict[str, Any]] = []
         self.ports_down = False
+        self.delay_s = 0.0
 
     async def fetch(self, sql: str, *args: Any, timeout: float = 3.0) -> list[Any]:
         self.calls.append(sql)
         if self.down:
             raise OSError("db down")
+        if self.delay_s:
+            await asyncio.sleep(self.delay_s)
         if "GROUP BY type" in sql:
             by: dict[str, int] = {}
             for r in self.rows:
@@ -286,6 +289,24 @@ def test_stats_now_anomalies_null_when_db_down():
     assert res.status_code == 200
     body = res.json()
     assert body["anomalies"] is None and "aircraft" in body
+
+
+def test_stats_now_does_not_wait_long_for_anomalies(caplog):
+    from api.routes import STATS_ANOMALIES_TIMEOUT_S
+
+    assert STATS_ANOMALIES_TIMEOUT_S == 0.5
+    db = FakeDb([arow("a", "circling", 5)])
+    db.delay_s = 2.0
+    _app, c = make(db)
+    with c, caplog.at_level("DEBUG", logger="api.routes"):
+        t0 = time.monotonic()
+        res = c.get("/api/stats/now")
+        took = time.monotonic() - t0
+    assert res.status_code == 200
+    body = res.json()
+    assert body["anomalies"] is None and "aircraft" in body
+    assert took < 1.5
+    assert any("anomaly counts" in r.getMessage() for r in caplog.records)
 
 
 def test_stats_now_anomalies_cached():

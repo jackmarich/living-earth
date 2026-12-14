@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,12 +15,16 @@ from fastapi.responses import JSONResponse
 from api.fire_cells import cell_id
 from api.status import build_status
 
+log = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api")
 
 TRACK_WINDOW = timedelta(hours=2)
 VESSEL_TRACK_WINDOW = timedelta(hours=6)
 _VESSEL_ATTRS = ("type", "class", "length", "beam", "nav_status", "upstream")
 HEALTH_TIMEOUT_S = 2.0
+# /api/stats/now waits at most this long for the anomaly counts, then sends null.
+STATS_ANOMALIES_TIMEOUT_S = 0.5
 FIRE_WINDOW = timedelta(hours=24)
 FIRE_DETECTIONS_MAX = 200
 _CELL_RE = re.compile(r"^-?\d{1,4}:-?\d{1,4}$")
@@ -172,8 +177,19 @@ async def stats_now(request: Request) -> dict[str, Any]:
     from api.anomalies import active_counts  # anomalies imports this module
 
     s = request.app.state
+    # Shielded: a slow build keeps going and fills the cache for the next request.
+    counts = asyncio.ensure_future(active_counts(s))
+    try:
+        anomalies = await asyncio.wait_for(
+            asyncio.shield(counts), STATS_ANOMALIES_TIMEOUT_S
+        )
+    except TimeoutError:
+        log.debug(
+            "anomaly counts took over %.1f s; sent null", STATS_ANOMALIES_TIMEOUT_S
+        )
+        anomalies = None
     # copy: compute() hands out its shared cached dict
-    return {**s.right_now.compute(), "anomalies": await active_counts(s)}
+    return {**s.right_now.compute(), "anomalies": anomalies}
 
 
 @router.get("/status")

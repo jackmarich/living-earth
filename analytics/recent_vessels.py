@@ -26,3 +26,8 @@ async def create_recent_vessels(conn: Any, now: datetime) -> None:
     )
     await conn.execute("CREATE INDEX ON recent_vessels USING gist (geom)")
     await conn.execute("ANALYZE recent_vessels")
+
+
+async def recent_vessel_count(conn: Any) -> int:
+    """Ships in the temp table: how healthy the vessel feed is right now."""
+    return int(await conn.fetchval("SELECT count(*) FROM recent_vessels"))

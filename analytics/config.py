@@ -6,6 +6,9 @@ from __future__ import annotations
 # Emergency squawks: the last two aircraft samples within the window both show a code.
 EMERGENCY_INTERVAL_S = 60.0
 EMERGENCY_WINDOW_S = 600
+# The two samples must be at least this far apart: adsb.fi circles overlap, so one
+# state can come back twice within seconds, and that is not a second sighting.
+EMERGENCY_MIN_SPACING_S = 30
 EMERGENCY_CODES = {
     "7500": "Unlawful interference (hijack code)",
     "7600": "Radio failure",
@@ -47,6 +50,14 @@ DARK_PORT_CLEARANCE_KM = (
 )
 DARK_NEIGHBOUR_KM = 30.0
 DARK_MIN_NEIGHBOURS = 3  # other vessels with a report in the last PORT_RECENT_S
+
+# Vessel feed guard (ports and dark ships). About 35,000 ships report in a normal
+# 30 minutes; fewer than this means the Open Waters feed is down or still refilling
+# its tiles. Ports then store no count (a 0 would pollute the baseline) and raise
+# nothing. Dark ships also need every 30-minute slice of the last DARK_MIN_SILENCE_S
+# to have reached the floor, so a silence is never the feed's own outage.
+VESSEL_FEED_MIN_RECENT = 5000
+VESSEL_FEED_SLICE_S = 1800
 
 # Episode reconciliation (analytics/episodes.py).
 # An active episode with no hit ends once it has gone this fraction of a detector
