@@ -63,6 +63,7 @@ export const PORT_COUNTS_KEEP_DAYS = 30
 
 export const EMERGENCY_INTERVAL_S = 60
 export const EMERGENCY_WINDOW_S = 600
+export const EMERGENCY_MIN_SPACING_S = 30
 /** analytics/config.py EMERGENCY_CODES (keys) */
 export const EMERGENCY_CODES = ['7500', '7600', '7700']
 
@@ -96,6 +97,10 @@ export const DARK_MAX_SILENCE_S = 43_200
 export const DARK_PORT_CLEARANCE_KM = 20
 export const DARK_NEIGHBOUR_KM = 30
 export const DARK_MIN_NEIGHBOURS = 3
+/** Ships reporting in the last PORT_RECENT_S below which the vessel feed counts as down. */
+export const VESSEL_FEED_MIN_RECENT = 5000
+/** Dark ships also need the floor in every slice this long of the last DARK_MIN_SILENCE_S. */
+export const VESSEL_FEED_SLICE_S = 1800
 
 // --- helpers --------------------------------------------------------------------
 

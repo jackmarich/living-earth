@@ -28,10 +28,10 @@ The point is the plumbing: five very different feeds are normalised into one `Ev
 
 A separate `analytics` container runs four SQL detectors over the stored positions, each on its own interval, and turns their hits into episodes in an `anomalies` table. The thresholds are named constants in `analytics/config.py`, mirrored on the [data page](https://earth.jackmarich.com/data#unusual).
 
-- **Emergency squawk:** an aircraft whose last two reports both carry 7500, 7600 or 7700.
+- **Emergency squawk:** an aircraft whose latest report carries 7500, 7600 or 7700, and so does every report back to one at least 30 s older (overlapping receiver circles can return one report twice, seconds apart).
 - **Circling:** an aircraft above 1,500 ft that flew at least 40 km inside a small area (path at least 4 times its farthest distance from the first sample) over 30 minutes.
-- **Ship gone dark:** a vessel that was under way (median above 3 kn), then silent for 2 to 12 hours while 3 or more neighbours within 30 km kept reporting, and not near a major port.
-- **Port congestion:** far more stopped ships near one of 55 major ports than that port's own 7-day usual count (at least 1.5 times and 10 more); a port shows "learning" until it has 72 hours of history.
+- **Ship gone dark:** a vessel that was under way (median above 3 kn), then silent for 2 to 12 hours while 3 or more neighbours within 30 km kept reporting, and not near a major port. Nothing fires unless the ship feed itself had at least 5,000 ships in every 30 minutes of the last 2 hours.
+- **Port congestion:** far more stopped ships near one of 55 major ports than that port's own 7-day usual count (at least 1.5 times and 10 more); a port shows "learning" until it has 72 hours of history. While the ship feed is down, no count is stored, so an outage doesn't drag the baseline down.
 
 If the detectors stop, the API says so and the UI shows "Detection paused" rather than "none".
 
@@ -88,8 +88,8 @@ Measured locally, not on production.
 | Fires | about 18,500 active 0.1 degree cells from about 180k satellite detections a day (NOAA-20 and NOAA-21 VIIRS); Africa is the largest region at about 12k cells, measured on 2026-12-13 |
 | Storms | 0 active tropical cyclones when measured on 2026-12-13 (the empty state) |
 | Replay | `/api/replay/state` about 1.4 s; a 15 minute aircraft slice about 1 s for 75k rows, measured on 2026-12-13 on dev hardware |
-| Detectors | `EXPLAIN ANALYZE` on synthetic data in the dev database: circling 618 ms (150k rows), ships gone dark 412 ms (about 1,200 candidates), port count 1.3 ms; each runs on its own interval with a statement timeout |
-| Tests | 451 Python unit, 96 Python integration (real Redis and Postgres), 250 web |
+| Detectors | On synthetic data in the dev database: circling 618 ms (150k rows, `EXPLAIN ANALYZE`), ships gone dark about 2.3 s (12 h of synthetic data, 5.1M vessel rows, measured in the final review), port count 1.3 ms. Each runs on its own interval with a statement timeout. Production numbers will be added after the soak |
+| Tests | 456 Python unit, 103 Python integration (real Redis and Postgres), 257 web |
 
 The flight rows are v1's measurements and the ship, fire, storm and replay rows come from a local dev stack with the live feeds. They are measurements, not guarantees.
 

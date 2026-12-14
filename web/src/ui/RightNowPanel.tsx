@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import {
   anomalyCss,
-  fmtFor,
+  anomalyDuration,
+  detectionLive,
   learningText,
   unusualCountText,
   unusualStatusText,
@@ -156,6 +157,7 @@ function UnusualList({
   const status = unusualStatusText(data, error, nowSec)
   const learning = learningText(data)
   const active = (data?.anomalies ?? []).filter((a) => !a.ended).sort((a, b) => b.started_at - a.started_at)
+  const live = detectionLive(data, error)
   return (
     <>
       {status && <p className="warn small unusual-status">{status}</p>}
@@ -168,7 +170,7 @@ function UnusualList({
               <button type="button" className="unusual-item" disabled={disabled} onClick={() => onSelect(a)}>
                 <i style={{ background: anomalyCss(a.type) }} aria-hidden="true" />
                 <span className="ulabel">{a.label}</span>
-                <span className="dim mono small">{fmtFor(nowSec - a.started_at)}</span>
+                <span className="dim mono small">{anomalyDuration(a, nowSec, live)}</span>
               </button>
             </li>
           ))}

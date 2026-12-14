@@ -3,7 +3,21 @@ import { Attribution } from '../ui/Attribution'
 import { Header } from '../ui/Header'
 import { DASH, fmtAgo, fmtBytes, fmtCount, fmtDuration } from '../ui/format'
 import { usePoll } from '../ui/usePoll'
-import { DETECTOR_NAMES, FEED_NAMES, HEALTH_ACCEPT_STATUS, STATUS_POLL_MS, apiHealthTile, currentError, detectorHealth, feedHealth, fmtLag, schedulerLoad, type FeedMeta, type Health, type Status } from './statusModel'
+import {
+  DETECTOR_NAMES,
+  FEED_NAMES,
+  HEALTH_ACCEPT_STATUS,
+  STATUS_POLL_MS,
+  apiHealthTile,
+  currentError,
+  detectorHealth,
+  feedHealth,
+  fmtLag,
+  schedulerLoad,
+  type FeedMeta,
+  type Health,
+  type Status,
+} from './statusModel'
 
 function useNow(everyMs: number) {
   const [now, setNow] = useState(() => Date.now())

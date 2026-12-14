@@ -93,9 +93,31 @@ const rounded = (v: unknown): string => {
   return n == null ? DASH : String(Math.round(n))
 }
 
-export function anomalySummary(a: Anomaly, nowSec: number): string {
+/**
+ * Detection is live only when the last poll worked and the API says the detectors
+ * are fresh. Otherwise (stale true, unknown null, or a failed poll) the list is
+ * as of the last check: durations stop there and markers do not pulse.
+ */
+export function detectionLive(r: AnomaliesResponse | null, error: string | null): boolean {
+  return r != null && r.stale === false && !error
+}
+
+const AS_OF = ', as of last check'
+
+/** Seconds the episode has run: to its end, to now while live, else to the last check. */
+function runSec(a: Anomaly, nowSec: number, live: boolean): number {
+  const end = a.ended ? (a.ended_at ?? a.updated_at) : live ? nowSec : a.updated_at
+  return Math.max(0, end - a.started_at)
+}
+
+/** "for 12 min", or "for 12 min, as of last check" when detection is not live. */
+export function anomalyDuration(a: Anomaly, nowSec: number, live: boolean): string {
+  return fmtFor(runSec(a, nowSec, live)) + (live || a.ended ? '' : AS_OF)
+}
+
+export function anomalySummary(a: Anomaly, nowSec: number, live = true): string {
   const d = a.details
-  const dur = fmtFor(Math.max(0, (a.ended_at ?? nowSec) - a.started_at))
+  const dur = anomalyDuration(a, nowSec, live)
   switch (a.type) {
     case 'circling':
       return `Circling ${dur} — ${rounded(d.path_km)} km flown within ${rounded(d.radius_km)} km`
@@ -104,7 +126,7 @@ export function anomalySummary(a: Anomaly, nowSec: number): string {
     case 'dark_ship':
       return `No AIS signal ${dur} — was making ${rounded(d.median_speed_kn)} kn`
     case 'port_congestion':
-      return `${rounded(d.n)} ships stopped — usually about ${rounded(d.baseline)}`
+      return `${rounded(d.n)} ships stopped${live || a.ended ? '' : AS_OF} — usually about ${rounded(d.baseline)}`
   }
 }
 
@@ -118,10 +140,18 @@ const CAVEAT: Record<AnomalyType, string> = {
 
 export const anomalyCaveat = (type: AnomalyType): string | null => CAVEAT[type] ?? null
 
-/** The active anomaly on this aircraft or ship, if any. */
-export function activeFor(list: Anomaly[], kind: 'aircraft' | 'vessel', id: string): Anomaly | null {
-  return list.find((a) => !a.ended && a.entity_kind === kind && a.entity_id === id) ?? null
+/** Every active anomaly on this aircraft or ship (a plane can squawk 7700 and circle). */
+export function activeFor(list: Anomaly[], kind: 'aircraft' | 'vessel', id: string): Anomaly[] {
+  return list.filter((a) => !a.ended && a.entity_kind === kind && a.entity_id === id)
 }
+
+const PORT_STATUS: Record<PortRow['status'], string> = {
+  busy: 'Busier than normal',
+  normal: 'Normal',
+  learning: 'Learning',
+}
+
+export const portStatusText = (s: PortRow['status']): string => PORT_STATUS[s] ?? DASH
 
 /** Count shown next to the layer toggle. Paused or unknown detection is "—", never "none". */
 export function unusualCountText(on: boolean, r: AnomaliesResponse | null, error: string | null): string {

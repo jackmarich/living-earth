@@ -21,7 +21,8 @@ type Stops = readonly (readonly [number, string])[]
 const gradient = (stops: Stops) => {
   const lo = stops[0][0]
   const hi = stops[stops.length - 1][0]
-  return `linear-gradient(90deg, ${stops.map(([v, c]) => `${c} ${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`).join(', ')})`
+  const at = (v: number) => (((v - lo) / (hi - lo)) * 100).toFixed(1)
+  return `linear-gradient(90deg, ${stops.map(([v, c]) => `${c} ${at(v)}%`).join(', ')})`
 }
 
 function Ramp({ stops, ticks, label }: { stops: Stops; ticks: string[]; label: string }) {
@@ -99,6 +100,7 @@ const fireTicks = FIRE_LEGEND.map(([v], i) => (i === FIRE_LEGEND.length - 1 ? `$
 const detectorEvery = [F.EMERGENCY_INTERVAL_S, F.CIRCLING_INTERVAL_S, F.DARK_INTERVAL_S, F.PORT_INTERVAL_S]
 const every = (sec: number) => (sec === 60 ? 'every minute' : `every ${minutes(sec)}`)
 const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`
+const feedFloor = F.VESSEL_FEED_MIN_RECENT.toLocaleString('en-US')
 
 function BackLink() {
   return (
@@ -155,10 +157,10 @@ export function DataPage() {
                   overdue.
                 </p>
                 <p>
-                  How often a circle is asked depends on how busy it was last time: every {minutes(busyS)} with {busyN}{' '}
-                  or more planes, every {minutes(midS)} with {midN} to {busyN - 1}, every {minutes(sparseS)} with{' '}
-                  {sparseN} to {midN - 1}, and every {minutes(emptyS)} when it was empty. A plane seen in two circles is
-                  counted once.
+                  How often a circle is asked depends on how busy it was last time: every {minutes(busyS)} with{' '}
+                  {busyN} or more planes, every {minutes(midS)} with {midN} to {busyN - 1}, every {minutes(sparseS)}{' '}
+                  with {sparseN} to {midN - 1}, and every {minutes(emptyS)} when it was empty. A plane seen in two
+                  circles is counted once.
                 </p>
               </>
             }
@@ -226,9 +228,9 @@ export function DataPage() {
             how={
               <>
                 <p>
-                  The site asks for Open Waters' map tiles, each covering a square of the world. A tile with {shipBusyN}{' '}
-                  or more ships is refreshed every {minutes(shipBusyS)}, one with fewer every {minutes(shipSomeS)}, and
-                  an empty one every {minutes(shipEmptyS)}.
+                  The site asks for Open Waters' map tiles, each covering a square of the world. A tile with{' '}
+                  {shipBusyN} or more ships is refreshed every {minutes(shipBusyS)}, one with fewer every{' '}
+                  {minutes(shipSomeS)}, and an empty one every {minutes(shipEmptyS)}.
                 </p>
                 <p>
                   Where a tile is very crowded, Open Waters thins it and keeps only one ship in each small patch. When a
@@ -440,13 +442,12 @@ export function DataPage() {
           <p>
             A pilot can set the transponder to one of three codes: {F.EMERGENCY_CODES[0]} (hijack),{' '}
             {F.EMERGENCY_CODES[1]} (radio failure) or {F.EMERGENCY_CODES[2]} (general emergency). A plane is flagged
-            when its two latest reports in the past {minutes(F.EMERGENCY_WINDOW_S)} both show one of them; a single
-            report could be a misread. Checked {every(F.EMERGENCY_INTERVAL_S)}.
+            when its latest report in the past {minutes(F.EMERGENCY_WINDOW_S)} shows one of them, and so does every
+            report back to one at least {F.EMERGENCY_MIN_SPACING_S} seconds older. A single report could be a misread,
+            and where two of our receiver circles overlap the same report can arrive twice, seconds apart. Checked{' '}
+            {every(F.EMERGENCY_INTERVAL_S)}.
           </p>
-          <p className="dim">
-            False alarms: codes set by mistake, or passed through while changing code. Real emergencies are often
-            resolved within minutes.
-          </p>
+          <p className="dim">False alarms: codes set by mistake, or passed through while changing code.</p>
 
           <h3>Circling</h3>
           <p>
@@ -461,7 +462,9 @@ export function DataPage() {
           <p className="dim">
             False alarms: holding patterns near busy airports, training flights, aerial surveys and mapping, police,
             rescue and medical aircraft. Even the busiest areas are only refreshed every {minutes(busyS)}, so the steady
-            reports this rule needs mostly happen where coverage is dense; circling elsewhere is often missed.
+            reports this rule needs mostly happen in busy airspace. Quieter areas are refreshed every {minutes(midS)}{' '}
+            or less often, too rarely to give {F.CIRCLING_MIN_SAMPLES} reports in {minutes(F.CIRCLING_WINDOW_S)}, so
+            circling there is often missed.
           </p>
 
           <h3>Gone dark</h3>
@@ -479,6 +482,13 @@ export function DataPage() {
             covers an area, the neighbours it still hears may be closer to it than the ship was. Switching AIS off is
             not proof of wrongdoing.
           </p>
+          <p className="dim">
+            Where a tile is crowded, Open Waters thins it to one ship per small patch, so one moving ship can drop out
+            while its neighbours stay. Busy straits are not covered by the port rule, so this can happen there. If the
+            ship feed itself drops (fewer than {feedFloor} ships reporting in {minutes(F.PORT_RECENT_S)}), no ship is
+            flagged until the feed has had at least that many in every {minutes(F.VESSEL_FEED_SLICE_S)} of the last{' '}
+            {hours(F.DARK_MIN_SILENCE_S)}, so an outage on our side is not blamed on the ships.
+          </p>
 
           <h3>Port congestion</h3>
           <p>
@@ -493,22 +503,24 @@ export function DataPage() {
           {learning && <p className="data-live mono">{learning}</p>}
           <p className="dim">
             False alarms: anchorages inside the circle, holidays, weather and seasonal trades all shift what "usual"
-            looks like, and a week is a short memory.
+            looks like, and a week is a short memory. While the ship feed is down (fewer than {feedFloor} ships
+            reporting in {minutes(F.PORT_RECENT_S)}), no count is stored and no port is flagged, so an outage doesn't
+            look like an empty port.
           </p>
         </Section>
 
         <Section id="pipeline">
           <p>
-            Five small collector programs, one per source, fetch the feeds on the schedules above and turn every report
-            into the same event format. They put events on Redis Streams, a fast in-memory queue. A writer takes them
+            One collector program runs five collectors, one per source. They fetch the feeds on the schedules above and
+            turn every report into the same event format. They put events on Redis Streams, a fast in-memory queue. A writer takes them
             off the queue and stores them in a PostgreSQL database with the TimescaleDB (time series) and PostGIS
             (geography) extensions. The API keeps the latest state in memory and sends your browser a snapshot when you
             connect, then small batches of changes every couple of seconds over a WebSocket. Details, tracks, replay and
             status are ordinary web requests.
           </p>
           <p>
-            The unusual-activity service reads the database on its own, every {detectorEvery.map(minutes).join(', ')}{' '}
-            depending on the rule, and never slows the live view.
+            The unusual-activity service runs separately from the live view. It reads the database every{' '}
+            {detectorEvery.map(minutes).join(', ')} depending on the rule, one query at a time, each with a time limit.
           </p>
           <p className="data-live mono">{live}</p>
           <p className="dim">

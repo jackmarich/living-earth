@@ -15,6 +15,7 @@ import { STORM_LAYER_ID, stormLayers, type StormData } from '../layers/stormLaye
 import { ANOMALY_CORE_LAYER_ID, ANOMALY_LAYER_ID, anomalyLayers } from '../layers/anomalyLayer'
 import {
   ANOMALIES_POLL_MS,
+  detectionLive,
   unusualCountText,
   type AnomaliesResponse,
   type Anomaly,
@@ -298,9 +299,11 @@ export function GlobePage() {
     [st, active.data, stVersion, showSt, stSelected],
   )
   const anomalyList = useMemo(() => anomalies.data?.anomalies ?? [], [anomalies.data])
+  // Stale, unknown or failed: markers are dim and static, durations stop at the last check.
+  const anomaliesLive = detectionLive(anomalies.data, anomalies.error)
   const unusualLayers = useMemo(
-    () => anomalyLayers({ anomalies: anomalyList, visible: showUnusual, replaying }),
-    [anomalyList, showUnusual, replaying],
+    () => anomalyLayers({ anomalies: anomalyList, visible: showUnusual, replaying, live: anomaliesLive }),
+    [anomalyList, showUnusual, replaying, anomaliesLive],
   )
   // Fires (on the ground) under storm cones and tracks under quakes under ships
   // under planes: rings are big and translucent, planes fly over the sea.
@@ -321,7 +324,9 @@ export function GlobePage() {
       <div className="vignette" aria-hidden="true" />
       <Header state={live.state} page="globe" everLive={live.lastUpdate > 0} replayClock={replaying ? clock : null} />
       <div className="col col-left">
-        <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count, storm: st.count }}
+        <LayersPanel
+          kinds={kinds}
+          counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count, storm: st.count }}
           onToggle={toggle}
           unusual={{
             on: showUnusual,
@@ -348,6 +353,7 @@ export function GlobePage() {
             error={entity.error}
             nowSec={nowSec}
             anomalies={replaying ? [] : anomalyList}
+            anomaliesLive={anomaliesLive}
             onClose={() => setSelection(null)}
           />
         )}

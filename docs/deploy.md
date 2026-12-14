@@ -101,8 +101,17 @@ tables, `pg_dump -Fc`) and `fetches-<ts>.csv.gz` into `~/living-earth/backups/`,
 keeping 14 days. (`fetches` is a hypertable, so it is exported as CSV; a plain
 `pg_dump --table` would silently save zero rows.) Not backed up: `positions`
 (aircraft, ship and storm fixes, a 7-day rolling window) and `fire_detections`
-(30 days); both refill from the live feeds. `storms` is small but is the only
-permanent record of past storms; `anomalies` is the record of what the detectors flagged (`port_counts`, the port baseline, refills from `positions`). Cron, as the deploy user (`crontab -e`):
+(30 days); both refill from the live feeds.
+
+`storms` is small but is the only permanent record of past storms. `anomalies` is
+the record of what the detectors flagged.
+
+`port_counts` (the port baseline) is not backed up either, and it does not refill
+from `positions`: after a restore it rebuilds going forward, one count per port
+every 15 minutes, and each port shows "learning" for 72 hours before it gets a
+verdict again.
+
+Cron, as the deploy user (`crontab -e`):
 
 ```
 17 3 * * * /home/<user>/living-earth/infra/backup.sh >> /home/<user>/living-earth/backups/backup.log 2>&1

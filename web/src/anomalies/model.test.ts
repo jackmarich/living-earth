@@ -3,9 +3,12 @@ import {
   ANOMALY_NAME,
   activeFor,
   anomalyCaveat,
+  anomalyDuration,
   anomalySummary,
+  detectionLive,
   fmtFor,
   learningText,
+  portStatusText,
   sparkPath,
   unusualCountText,
   unusualStatusText,
@@ -83,6 +86,39 @@ describe('anomalySummary', () => {
     const a = an({ details: { path_km: 62, radius_km: 9 }, ended: true, ended_at: NOW - 600 })
     expect(anomalySummary(a, NOW)).toBe('Circling for 8 min — 62 km flown within 9 km')
   })
+  it('when detection is not live, counts to the last check and says so', () => {
+    const a = an({ details: { path_km: 62, radius_km: 9 }, updated_at: NOW - 14 * 3600 + 18 * 60 })
+    expect(anomalySummary({ ...a, started_at: NOW - 14 * 3600 }, NOW, false)).toBe(
+      'Circling for 18 min, as of last check — 62 km flown within 9 km',
+    )
+    const p = an({ type: 'port_congestion', entity_kind: 'port', entity_id: null, details: { n: 31, baseline: 20.4 } })
+    expect(anomalySummary(p, NOW, false)).toBe('31 ships stopped, as of last check — usually about 20')
+  })
+})
+
+describe('detectionLive', () => {
+  it('is live only for a fresh, error-free response with stale false', () => {
+    expect(detectionLive(resp(), null)).toBe(true)
+    expect(detectionLive(resp({ stale: true }), null)).toBe(false)
+    expect(detectionLive(resp({ stale: null }), null)).toBe(false)
+    expect(detectionLive(resp(), 'HTTP 503')).toBe(false)
+    expect(detectionLive(null, null)).toBe(false)
+  })
+})
+
+describe('anomalyDuration', () => {
+  it('runs to now while live', () => {
+    expect(anomalyDuration(an({}), NOW, true)).toBe('for 18 min')
+  })
+  it('stops at the last update when detection is paused or unknown', () => {
+    const a = an({ started_at: NOW - 14 * 3600, updated_at: NOW - 13 * 3600 })
+    expect(anomalyDuration(a, NOW, false)).toBe('for 1 h, as of last check')
+  })
+  it('an ended one runs to its end either way', () => {
+    const a = an({ ended: true, ended_at: NOW - 600, updated_at: NOW - 700 })
+    expect(anomalyDuration(a, NOW, true)).toBe('for 8 min')
+    expect(anomalyDuration(a, NOW, false)).toBe('for 8 min')
+  })
 })
 
 describe('anomalyCaveat / names', () => {
@@ -95,13 +131,15 @@ describe('anomalyCaveat / names', () => {
 })
 
 describe('activeFor', () => {
-  it('finds the active one and ignores ended', () => {
+  it('finds every active one and ignores ended', () => {
     const live = an({ id: 'a1' })
     const old = an({ id: 'a0', ended: true, ended_at: NOW - 100 })
-    expect(activeFor([old, live], 'aircraft', 'abc123')?.id).toBe('a1')
-    expect(activeFor([old], 'aircraft', 'abc123')).toBeNull()
-    expect(activeFor([live], 'vessel', 'abc123')).toBeNull()
-    expect(activeFor([live], 'aircraft', 'zzz')).toBeNull()
+    const squawk = an({ id: 'a2', type: 'emergency' })
+    expect(activeFor([old, live], 'aircraft', 'abc123').map((a) => a.id)).toEqual(['a1'])
+    expect(activeFor([old, live, squawk], 'aircraft', 'abc123').map((a) => a.id)).toEqual(['a1', 'a2'])
+    expect(activeFor([old], 'aircraft', 'abc123')).toEqual([])
+    expect(activeFor([live], 'vessel', 'abc123')).toEqual([])
+    expect(activeFor([live], 'aircraft', 'zzz')).toEqual([])
   })
 })
 
@@ -155,5 +193,13 @@ describe('sparkPath', () => {
   })
   it('draws a flat series at mid-height', () => {
     expect(sparkPath([[0, 4], [5, 4], [10, 4]], 120, 28)).toBe('M0,14L60,14L120,14')
+  })
+})
+
+describe('portStatusText', () => {
+  it('puts the status in words', () => {
+    expect(portStatusText('busy')).toBe('Busier than normal')
+    expect(portStatusText('normal')).toBe('Normal')
+    expect(portStatusText('learning')).toBe('Learning')
   })
 })

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { DETECTOR_NAMES, FEED_NAMES, currentError, detectorHealth, feedHealth, fmtLag, schedulerLoad, type DetectorStatus, type FeedStatus } from './statusModel'
+import {
+  DETECTOR_NAMES,
+  FEED_NAMES,
+  currentError,
+  detectorHealth,
+  feedHealth,
+  fmtLag,
+  schedulerLoad,
+  type DetectorStatus,
+  type FeedStatus,
+} from './statusModel'
 
 const feed = (last_ok_at: string | null, source = 'usgs'): FeedStatus => ({
   source, last_ok_at, events_per_min: null, median_lag_s: null, errors_24h: null,
