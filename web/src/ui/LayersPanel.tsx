@@ -1,5 +1,6 @@
 import type { Kind } from '../live/protocol'
 import { ALTITUDE_LEGEND, DEPTH_LEGEND, FIRE_LEGEND, STORM_LEGEND, VESSEL_LEGEND } from '../layers/colors'
+import { ANOMALY_NAME, ANOMALY_TYPES, anomalyCss } from '../anomalies/model'
 import { fmtCount } from './format'
 import { STORM_EMPTY_TEXT, stormCountText } from './stormInfo'
 
@@ -16,10 +17,13 @@ export function LayersPanel({
   kinds,
   counts,
   onToggle,
+  unusual,
 }: {
   kinds: Kind[]
   counts: Record<Kind, number>
   onToggle: (kind: Kind) => void
+  /** The Unusual layer is not a live Kind: it comes from /api/anomalies. */
+  unusual: { on: boolean; text: string; onToggle: () => void }
 }) {
   const on = (k: Kind) => kinds.includes(k)
   return (
@@ -118,6 +122,25 @@ export function LayersPanel({
                 ))}
               </ul>
             ))}
+        </li>
+        <li>
+          <button type="button" className="toggle" aria-pressed={unusual.on} onClick={unusual.onToggle}>
+            <span className="sw" aria-hidden="true" />
+            <span className="name">Unusual</span>
+            <span className="num mono" title="Active unusual-activity alerts">
+              {unusual.text}
+            </span>
+          </button>
+          {unusual.on && (
+            <ul className="legend cats" aria-label="Unusual activity types">
+              {ANOMALY_TYPES.map((t) => (
+                <li key={t}>
+                  <i style={{ background: anomalyCss(t) }} aria-hidden="true" />
+                  {ANOMALY_NAME[t]}
+                </li>
+              ))}
+            </ul>
+          )}
         </li>
       </ul>
     </section>

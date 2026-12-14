@@ -1063,3 +1063,81 @@ a {
 .rightnow.live-only > .label {
   color: var(--accent);
 }
+
+/* --- unusual activity --------------------------------------------------- */
+
+.unusual-status {
+  margin: 0 0 6px;
+}
+.unusual-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.unusual-item {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+.unusual-item:hover .ulabel {
+  color: #fff;
+}
+.unusual-item:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.unusual-item:disabled {
+  cursor: default;
+}
+.unusual-item:disabled:hover .ulabel {
+  color: var(--text);
+}
+.unusual-item i,
+.unusual-head .udot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.ulabel {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.unusual-item .mono {
+  flex: none;
+  white-space: nowrap;
+}
+.unusual-foot {
+  margin: 8px 0 0;
+}
+.unusual-section {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  display: grid;
+  gap: 4px;
+}
+.unusual-section p {
+  margin: 0;
+}
+.unusual-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.spark {
+  display: block;
+  margin: 10px 0 4px;
+}

@@ -12,6 +12,13 @@ import { QUAKE_LAYER_ID, quakeLayers } from '../layers/quakeLayer'
 import { FIRE_LAYER_ID, fireLayers } from '../layers/fireLayer'
 import { VESSEL_LAYER_ID, VesselMotion, vesselMainLayer, vesselOverlays } from '../layers/vesselLayer'
 import { STORM_LAYER_ID, stormLayers, type StormData } from '../layers/stormLayer'
+import { ANOMALY_CORE_LAYER_ID, ANOMALY_LAYER_ID, anomalyLayers } from '../layers/anomalyLayer'
+import {
+  ANOMALIES_POLL_MS,
+  unusualCountText,
+  type AnomaliesResponse,
+  type Anomaly,
+} from '../anomalies/model'
 import { Header } from '../ui/Header'
 import { LayersPanel } from '../ui/LayersPanel'
 import { RightNowPanel } from '../ui/RightNowPanel'
@@ -38,6 +45,9 @@ const REPLAY_AGE_TICK_MS = 1000
 
 export function GlobePage() {
   const [kinds, setKinds] = useState<Kind[]>(ALL_KINDS)
+  // Unusual activity comes from /api/anomalies, not the WebSocket, so it is not a `Kind`.
+  const [showUnusual, setShowUnusual] = useState(true)
+  const anomalies = usePoll<AnomaliesResponse>('/api/anomalies', ANOMALIES_POLL_MS)
   const live = useLive(kinds)
   const { client, layers: stores } = live
   const ac = stores.aircraft
@@ -123,13 +133,17 @@ export function GlobePage() {
     [replay],
   )
   // A selection whose layer is switched off is dropped.
-  const selection = picked && picked.replay === replaying && kinds.includes(picked.sel.kind) ? picked.sel : null
+  const selection =
+    picked && picked.replay === replaying && (picked.sel.kind === 'anomaly' ? showUnusual : kinds.includes(picked.sel.kind))
+      ? picked.sel
+      : null
+  // An anomaly selection has no entity of its own; the others do.
+  const entSel = selection && selection.kind !== 'anomaly' ? selection : null
   // Replay details come from the store row alone: the entity endpoint describes now, not then.
-  const entityUrl =
-    selection && !replaying ? `/api/entity/${selection.kind}/${encodeURIComponent(selection.id)}` : null
-  const entity = usePoll<EntityDetails>(entityUrl, selection ? DETAILS_POLL_MS[selection.kind] : 60_000)
-  const store = selection ? stores[selection.kind] : null
-  const selectedSlot = selection && store ? (store.slotOf(selection.id) ?? null) : null
+  const entityUrl = entSel && !replaying ? `/api/entity/${entSel.kind}/${encodeURIComponent(entSel.id)}` : null
+  const entity = usePoll<EntityDetails>(entityUrl, entSel ? DETAILS_POLL_MS[entSel.kind] : 60_000)
+  const store = entSel ? stores[entSel.kind] : null
+  const selectedSlot = entSel && store ? (store.slotOf(entSel.id) ?? null) : null
   const liveRow = selectedSlot != null && store ? store.read(selectedSlot) : null
 
   useEffect(() => {
@@ -146,8 +160,28 @@ export function GlobePage() {
     if (import.meta.env.DEV) (window as unknown as { __map?: MapLibreMap }).__map = map
   }, [])
 
+  const selectAnomaly = useCallback(
+    (a: Anomaly) => {
+      const map = mapRef.current
+      map?.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 5), duration: 1800 })
+      if ((a.entity_kind === 'aircraft' || a.entity_kind === 'vessel') && a.entity_id != null) {
+        const kind = a.entity_kind
+        if (stores[kind].slotOf(a.entity_id) != null) return setSelection({ kind, id: a.entity_id })
+      }
+      setSelection({ kind: 'anomaly', id: a.id })
+    },
+    [stores, setSelection],
+  )
+
   const onClick = useCallback(
     (info: PickingInfo) => {
+      if (
+        (info.layer?.id === ANOMALY_LAYER_ID || info.layer?.id === ANOMALY_CORE_LAYER_ID) &&
+        info.object &&
+        !replaying
+      ) {
+        return selectAnomaly(info.object as Anomaly)
+      }
       if (info.layer?.id === AIRCRAFT_LAYER_ID && info.index >= 0) {
         const id = ac.ids[info.index]
         if (id) return setSelection({ kind: 'aircraft', id })
@@ -170,7 +204,7 @@ export function GlobePage() {
       }
       setSelection(null)
     },
-    [ac, eq, vs, fi, st, setSelection],
+    [ac, eq, vs, fi, st, setSelection, selectAnomaly, replaying],
   )
 
   const selectQuake = useCallback(
@@ -263,11 +297,17 @@ export function GlobePage() {
     () => stormLayers({ store: st, storms: active.data ?? [], version: stVersion, visible: showSt, selectedSlot: stSelected }),
     [st, active.data, stVersion, showSt, stSelected],
   )
+  const anomalyList = useMemo(() => anomalies.data?.anomalies ?? [], [anomalies.data])
+  const unusualLayers = useMemo(
+    () => anomalyLayers({ anomalies: anomalyList, visible: showUnusual, replaying }),
+    [anomalyList, showUnusual, replaying],
+  )
   // Fires (on the ground) under storm cones and tracks under quakes under ships
   // under planes: rings are big and translucent, planes fly over the sea.
+  // Unusual-activity markers go on top of everything.
   const layers = useMemo(
-    () => [...fiLayers, ...stLayers, ...eqLayers, ...vsLayers, ...acLayers],
-    [fiLayers, stLayers, eqLayers, vsLayers, acLayers],
+    () => [...fiLayers, ...stLayers, ...eqLayers, ...vsLayers, ...acLayers, ...unusualLayers],
+    [fiLayers, stLayers, eqLayers, vsLayers, acLayers, unusualLayers],
   )
 
   const toggle = useCallback((k: Kind) => {
@@ -281,10 +321,24 @@ export function GlobePage() {
       <div className="vignette" aria-hidden="true" />
       <Header state={live.state} page="globe" everLive={live.lastUpdate > 0} replayClock={replaying ? clock : null} />
       <div className="col col-left">
-        <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count, storm: st.count }} onToggle={toggle} />
+        <LayersPanel kinds={kinds} counts={{ aircraft: ac.count, earthquake: eq.count, vessel: vs.count, fire: fi.count, storm: st.count }}
+          onToggle={toggle}
+          unusual={{
+            on: showUnusual,
+            text: unusualCountText(showUnusual, anomalies.data, anomalies.error),
+            onToggle: () => setShowUnusual((v) => !v),
+          }}
+        />
       </div>
       <div className="col col-right">
-        <RightNowPanel nowSec={client.serverNow()} onSelectQuake={selectQuake} replaying={replaying} />
+        <RightNowPanel
+          nowSec={client.serverNow()}
+          onSelectQuake={selectQuake}
+          anomalies={anomalies.data}
+          anomaliesError={anomalies.error}
+          onSelectAnomaly={selectAnomaly}
+          replaying={replaying}
+        />
         {selection && (
           <DetailsPanel
             key={`${selection.kind}:${selection.id}`}
@@ -293,6 +347,7 @@ export function GlobePage() {
             details={entity.data}
             error={entity.error}
             nowSec={nowSec}
+            anomalies={replaying ? [] : anomalyList}
             onClose={() => setSelection(null)}
           />
         )}

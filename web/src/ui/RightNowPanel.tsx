@@ -1,4 +1,13 @@
 import type { ReactNode } from 'react'
+import {
+  anomalyCss,
+  fmtFor,
+  learningText,
+  unusualCountText,
+  unusualStatusText,
+  type AnomaliesResponse,
+  type Anomaly,
+} from '../anomalies/model'
 import { VESSEL_CATS, VESSEL_CAT_LABEL, fireColor, vesselColor } from '../layers/colors'
 import { fmtAgo, fmtCount } from './format'
 import { usePoll } from './usePoll'
@@ -22,10 +31,16 @@ export const STATS_POLL_MS = 10_000
 export function RightNowPanel({
   nowSec,
   onSelectQuake,
+  anomalies,
+  anomaliesError,
+  onSelectAnomaly,
   replaying = false,
 }: {
   nowSec: number
   onSelectQuake: (id: string) => void
+  anomalies: AnomaliesResponse | null
+  anomaliesError: string | null
+  onSelectAnomaly: (a: Anomaly) => void
   /** These figures are always live: during a replay say so, so they aren't read as the replayed moment. */
   replaying?: boolean
 }) {
@@ -65,6 +80,15 @@ export function RightNowPanel({
           <dd className="mono big">{fmtCount(data?.fires?.cells)}</dd>
         </div>
       </dl>
+      <Fold title="Unusual right now" peek={unusualCountText(true, anomalies, anomaliesError)}>
+        <UnusualList
+          data={anomalies}
+          error={anomaliesError}
+          nowSec={nowSec}
+          disabled={replaying}
+          onSelect={onSelectAnomaly}
+        />
+      </Fold>
       {big && (
         <Fold title="Largest quake · 24 h" peek={`M${big.mag.toFixed(1)}`}>
           <button type="button" className="largest" onClick={() => onSelectQuake(big.id)}>
@@ -113,6 +137,45 @@ function Fold({ title, peek, children }: { title: string; peek?: string; childre
       </summary>
       <div className="fold-body">{children}</div>
     </details>
+  )
+}
+
+function UnusualList({
+  data,
+  error,
+  nowSec,
+  disabled,
+  onSelect,
+}: {
+  data: AnomaliesResponse | null
+  error: string | null
+  nowSec: number
+  disabled: boolean
+  onSelect: (a: Anomaly) => void
+}) {
+  const status = unusualStatusText(data, error, nowSec)
+  const learning = learningText(data)
+  const active = (data?.anomalies ?? []).filter((a) => !a.ended).sort((a, b) => b.started_at - a.started_at)
+  return (
+    <>
+      {status && <p className="warn small unusual-status">{status}</p>}
+      {!data && !status && <p className="dim small">{error ? 'Detection status unknown' : 'Loading…'}</p>}
+      {data && active.length === 0 && !status && <p className="dim small">Nothing unusual right now.</p>}
+      {active.length > 0 && (
+        <ul className="unusual-list">
+          {active.map((a) => (
+            <li key={a.id}>
+              <button type="button" className="unusual-item" disabled={disabled} onClick={() => onSelect(a)}>
+                <i style={{ background: anomalyCss(a.type) }} aria-hidden="true" />
+                <span className="ulabel">{a.label}</span>
+                <span className="dim mono small">{fmtFor(nowSec - a.started_at)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {learning && <p className="dim small unusual-foot">{learning}</p>}
+    </>
   )
 }
 

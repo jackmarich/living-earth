@@ -9,8 +9,21 @@ import { fetchVesselInfo, flagName, navStatusText, type VesselInfo } from './ves
 import { fireSatellites, type FireDetection } from './fireInfo'
 import { fmtWind } from './stormInfo'
 import { destinationView, loadPorts, type PortTable } from './ports'
+import {
+  ANOMALY_NAME,
+  activeFor,
+  anomalyCaveat,
+  anomalyCss,
+  anomalySummary,
+  sparkPath,
+  type Anomaly,
+  type PortDetail,
+} from '../anomalies/model'
+import { usePoll } from './usePoll'
 
-export type Selection = { kind: 'aircraft' | 'earthquake' | 'vessel' | 'fire' | 'storm'; id: string }
+export type Selection =
+  | { kind: 'aircraft' | 'earthquake' | 'vessel' | 'fire' | 'storm'; id: string }
+  | { kind: 'anomaly'; id: string }
 
 export interface AircraftDetails {
   id: string
@@ -70,6 +83,7 @@ const TITLES: Record<Selection['kind'], string> = {
   vessel: 'Ship',
   fire: 'Fire activity',
   storm: 'Tropical cyclone',
+  anomaly: 'Unusual activity',
 }
 
 export interface QuakeDetails {
@@ -107,6 +121,7 @@ export function DetailsPanel({
   details,
   error,
   nowSec,
+  anomalies,
   onClose,
 }: {
   selection: Selection
@@ -115,6 +130,8 @@ export function DetailsPanel({
   details: EntityDetails | null
   error: string | null
   nowSec: number
+  /** Live anomalies (empty during a replay: they are live-only). */
+  anomalies: Anomaly[]
   onClose: () => void
 }) {
   return (
@@ -128,9 +145,23 @@ export function DetailsPanel({
         </button>
       </div>
       {selection.kind === 'aircraft' ? (
-        <AircraftBody id={selection.id} live={live} details={details as AircraftDetails | null} nowSec={nowSec} />
+        <AircraftBody
+          id={selection.id}
+          live={live}
+          details={details as AircraftDetails | null}
+          nowSec={nowSec}
+          anomaly={activeFor(anomalies, 'aircraft', selection.id)}
+        />
       ) : selection.kind === 'vessel' ? (
-        <VesselBody id={selection.id} live={live} details={details as VesselDetails | null} nowSec={nowSec} />
+        <VesselBody
+          id={selection.id}
+          live={live}
+          details={details as VesselDetails | null}
+          nowSec={nowSec}
+          anomaly={activeFor(anomalies, 'vessel', selection.id)}
+        />
+      ) : selection.kind === 'anomaly' ? (
+        <AnomalyBody anomaly={anomalies.find((a) => a.id === selection.id) ?? null} nowSec={nowSec} />
       ) : selection.kind === 'fire' ? (
         <FireBody live={live} details={details as FireDetails | null} nowSec={nowSec} />
       ) : selection.kind === 'storm' ? (
@@ -199,11 +230,13 @@ function AircraftBody({
   live,
   details,
   nowSec,
+  anomaly,
 }: {
   id: string
   live: LiveRow | null
   details: AircraftDetails | null
   nowSec: number
+  anomaly: Anomaly | null
 }) {
   const src = live ?? (details as unknown as LiveRow | null)
   const alt = num(src?.alt_m)
@@ -217,6 +250,7 @@ function AircraftBody({
   const fits = !route || lat == null || lon == null || routeFits(route, { lat, lon, headingDeg: num(src?.heading_deg) })
   return (
     <>
+      <UnusualSection anomaly={anomaly} nowSec={nowSec} />
       <div className="title">
         <span className="swatch" style={{ background: rgb(altitudeColor(ground ? 0 : alt)) }} />
         <span className="mono big">{callsign ?? id.toUpperCase()}</span>
@@ -279,11 +313,13 @@ function VesselBody({
   live,
   details,
   nowSec,
+  anomaly,
 }: {
   id: string
   live: LiveRow | null
   details: VesselDetails | null
   nowSec: number
+  anomaly: Anomaly | null
 }) {
   const src = live ?? (details as unknown as LiveRow | null)
   const name = (typeof src?.name === 'string' && src.name.trim()) || null
@@ -298,6 +334,7 @@ function VesselBody({
   const color = rgb(vesselColor(cat))
   return (
     <>
+      <UnusualSection anomaly={anomaly} nowSec={nowSec} />
       <div className="title">
         <span className="swatch" style={{ background: color }} />
         <span className="mono big">{name ?? id}</span>
@@ -334,6 +371,77 @@ function VesselBody({
         </a>
         {credit ? ` · ${credit}` : ''}
       </p>
+    </>
+  )
+}
+
+/** The "Unusual" block at the top of an aircraft or ship panel. */
+function UnusualSection({ anomaly, nowSec }: { anomaly: Anomaly | null; nowSec: number }) {
+  if (!anomaly) return null
+  const caveat = anomalyCaveat(anomaly.type)
+  return (
+    <div className="unusual-section">
+      <p className="unusual-head">
+        <i className="udot" style={{ background: anomalyCss(anomaly.type) }} aria-hidden="true" />
+        <span className="label">Unusual</span>
+      </p>
+      <p className="small">{anomalySummary(anomaly, nowSec)}</p>
+      {caveat && <p className="dim small">{caveat}</p>}
+    </div>
+  )
+}
+
+const PORT_POLL_MS = 60_000
+const SPARK_W = 120
+const SPARK_H = 28
+
+function AnomalyBody({ anomaly, nowSec }: { anomaly: Anomaly | null; nowSec: number }) {
+  const code = anomaly?.type === 'port_congestion' && typeof anomaly.details.port === 'string' ? anomaly.details.port : null
+  const port = usePoll<PortDetail>(code ? `/api/ports/${encodeURIComponent(code)}` : null, PORT_POLL_MS)
+  if (!anomaly || anomaly.ended)
+    return (
+      <>
+        {anomaly && <AnomalyHead anomaly={anomaly} />}
+        <p className="dim small">This alert has ended.</p>
+      </>
+    )
+  const caveat = anomalyCaveat(anomaly.type)
+  const p = port.data
+  const spark = p ? sparkPath(p.history, SPARK_W, SPARK_H) : ''
+  return (
+    <>
+      <AnomalyHead anomaly={anomaly} />
+      <p className="small">{anomalySummary(anomaly, nowSec)}</p>
+      <dl className="kvs">
+        <Row k="Started" v={utcTime(anomaly.started_at)} />
+        <Row k="Last position" v={coord(anomaly.lat, anomaly.lon)} />
+        {code && (
+          <>
+            <Row k="Stopped ships now" v={p?.n ?? DASH} />
+            <Row k="Usually" v={p?.baseline == null ? DASH : `about ${Math.round(p.baseline)}`} />
+            <Row k="Status" v={p?.status ?? DASH} />
+          </>
+        )}
+      </dl>
+      {code && spark && (
+        <svg className="spark" viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} width={SPARK_W} height={SPARK_H} role="img" aria-label="Stopped ships, last 24 hours">
+          <path d={spark} fill="none" stroke={anomalyCss(anomaly.type)} strokeWidth="1.5" />
+        </svg>
+      )}
+      {code && spark && <p className="dim small">Stopped ships, last 24 h</p>}
+      {caveat && <p className="dim small">{caveat}</p>}
+    </>
+  )
+}
+
+function AnomalyHead({ anomaly }: { anomaly: Anomaly }) {
+  return (
+    <>
+      <div className="title">
+        <span className="swatch" style={{ background: anomalyCss(anomaly.type) }} />
+        <span className="mono big">{ANOMALY_NAME[anomaly.type]}</span>
+      </div>
+      <p className="place-line">{anomaly.label}</p>
     </>
   )
 }
